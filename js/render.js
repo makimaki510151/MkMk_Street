@@ -1362,36 +1362,48 @@ export function createRenderer(canvas) {
       byPos[key].push(p);
     });
 
-    for (const p of g.players) {
-      if (p.bankrupt) continue;
+    const drawOrder = g.players.filter((p) => !p.bankrupt).sort((a, b) => {
+      const ac = a.id === g.currentPlayerIdx ? 1 : 0;
+      const bc = b.id === g.currentPlayerIdx ? 1 : 0;
+      return ac - bc;
+    });
+    for (const p of drawOrder) {
       const key = anim.warps[p.id]
         ? anim.warps[p.id].fromId
         : (anim.holds[p.id] != null ? anim.holds[p.id] : p.pos);
       const list = byPos[key] || [p];
       const idx = list.indexOf(p);
-      const pos = tokenDrawPos(g, p, Math.max(0, idx), list.length);
+      const pos = tokenDrawPos(g, p, 0, 1);
       if (!pos) continue;
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
       const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
       const acting = isCurrent;
-      const standH = (layout.size * 0.42) / 0.48;
+      // 通常はマス一辺の約1/3。手番だけ従来の大きさ
+      const standH = acting ? (layout.size * 0.42) / 0.48 : layout.size / 3;
       const charScale = Math.max(0.2, Number(ch.scale) || 1);
       let sprH = ch.float
         ? standH * charScale
-        : (layout.size * 0.42) / headFrac;
-      if (acting) sprH *= 1.16;
-      // 浮遊キャラは立ちキャラより低く、少し下げて浮かべる
-      const lift = ch.float ? Math.max(layout.size * 0.08, standH * 0.42 - sprH * 0.15) : 0;
-      const forward = acting ? layout.size * 0.08 : 0;
+        : (acting ? (layout.size * 0.42) / headFrac : (layout.size / 3) * (0.48 / headFrac));
+      const lift = ch.float ? Math.max(layout.size * 0.06, standH * 0.38 - sprH * 0.12) : 0;
+      const forward = acting ? layout.size * 0.06 : 0;
+      const sharing = list.length > 1 && list.some((o) => o.id === g.currentPlayerIdx);
+      if (sharing && !acting) {
+        const others = list.filter((o) => o.id !== g.currentPlayerIdx);
+        const oi = Math.max(0, others.indexOf(p));
+        pos.y -= layout.size * 0.2;
+        pos.x += (oi - (others.length - 1) / 2) * layout.size * 0.22;
+      } else if (!sharing && list.length > 1) {
+        pos.x += (idx - (list.length - 1) / 2) * layout.size * 0.16;
+      }
       const img = spriteFor(p.characterId);
       // 足元の影（厚みなしの2D立ち絵）。浮遊キャラの影は地面に残す
       ctx.save();
       ctx.globalAlpha = ch.float ? 0.18 : 0.28;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (ch.float ? 0.14 : 0.2), layout.size * 0.07, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.2 : 0.1), layout.size * 0.05, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       // 自分の色の足元リング
@@ -1399,7 +1411,7 @@ export function createRenderer(canvas) {
       ctx.strokeStyle = p.color || '#fff';
       ctx.lineWidth = Math.max(2, layout.size * 0.045);
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.28, layout.size * 0.1, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.28 : 0.14), layout.size * (acting ? 0.1 : 0.055), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
@@ -1416,8 +1428,8 @@ export function createRenderer(canvas) {
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        const rx = Math.cos(facing) * layout.size * 0.34;
-        const ry = Math.sin(facing) * layout.size * 0.13;
+        const rx = Math.cos(facing) * layout.size * (acting ? 0.34 : 0.18);
+        const ry = Math.sin(facing) * layout.size * (acting ? 0.13 : 0.07);
         drawFacingChevron(pos.x + rx, pos.y + layout.size * 0.02 + ry, rad * 0.85, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
