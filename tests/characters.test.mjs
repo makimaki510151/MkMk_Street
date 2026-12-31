@@ -9,14 +9,15 @@ import {
 import { createGame, serializeState, restoreState } from '../js/engine.js';
 
 describe('characters', () => {
-  it('ships four unique starter characters with sprites and lines', () => {
-    assert.equal(CHARACTERS.length, 4);
+  it('ships unique characters with sprites, lines, and head scale', () => {
+    assert.equal(CHARACTERS.length, 8);
     const ids = new Set(CHARACTERS.map((c) => c.id));
-    assert.equal(ids.size, 4);
+    assert.equal(ids.size, 8);
     for (const c of CHARACTERS) {
       assert.match(c.sprite, /assets\/chars\//);
       assert.ok(c.lines.roll);
       assert.ok(c.lines.buy);
+      assert.ok(c.headFrac > 0.2 && c.headFrac < 0.8);
     }
   });
 

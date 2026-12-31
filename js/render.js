@@ -69,8 +69,6 @@ const ZOOM_MAX_DESKTOP = 3.4;
 const ISO_TH = 0.62;
 /** 奥（小さい row）ほど縮む。列は左右、行は手前へ。斜め45度ではない */
 const PERSP_FAR = 0.46;
-/** 1マスの奥辺を手前より細くして台形にする */
-const TILE_TAPER = 0.82;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -360,15 +358,16 @@ export function createRenderer(canvas) {
     const cols = layout.cols || 1;
     const back = row - 0.46;
     const front = row + 0.46;
-    const sb = perspScale(back, rows);
-    const sf = perspScale(front, rows);
+    const sc = perspScale(row, rows);
     const yb = isoRel(col, back, size, rows, cols).y;
     const yf = isoRel(col, front, size, rows, cols).y;
-    const xb = isoRel(col, back, size, rows, cols).x;
-    const xf = isoRel(col, front, size, rows, cols).x;
+    const xc = isoRel(col, row, size, rows, cols).x;
     const shrink = inset * 2;
-    const wb = Math.max(4, size * 0.9 * sb * TILE_TAPER - shrink);
-    const wf = Math.max(4, size * 0.9 * sf - shrink);
+    const w = Math.max(4, size * 0.9 * sc - shrink);
+    const wb = w;
+    const wf = w;
+    const xb = xc;
+    const xf = xc;
     const hopPx = hop * size;
     return {
       tl: { x: ox + xb - wb / 2, y: oy + yb - hopPx },
@@ -1318,12 +1317,9 @@ export function createRenderer(canvas) {
       if (!pos) continue;
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
-      const depth = isoPoint(
-        (g.map.find((n) => n.id === p.pos) || {}).col || 0,
-        (g.map.find((n) => n.id === p.pos) || {}).row || 0,
-        0, layout.size, 0, 0,
-      ).scale || 1;
-      const sprH = layout.size * (isCurrent ? 1.55 : 0.78) * depth;
+      const ch = getCharacter(p.characterId);
+      const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
+      const sprH = (layout.size * 0.78) / headFrac;
       const img = spriteFor(p.characterId);
       // 足元の影（厚みなしの2D立ち絵）
       ctx.save();
