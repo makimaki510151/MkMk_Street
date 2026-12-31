@@ -156,6 +156,9 @@ const app = {
   hideDiceResult: false,
   lastSeenLogKey: null,
   lastTurnKey: null,
+  lastTurnSpeechKey: null,
+  spokenBankrupt: null,
+  spokenWin: false,
   modalMode: 'shown', // shown | hidden
   modalActive: false,
   /** @type {{x:number,y:number}|null} */
@@ -1584,9 +1587,41 @@ function readSeatEditors() {
 }
 
 function speakPlayer(p, action, custom) {
-  if (!p || p.bankrupt) return;
+  if (!p) return;
+  if (p.bankrupt && action !== 'bankrupt') return;
   const text = characterLine(p.characterId, action, custom);
   app.renderer?.showSpeech?.(p.id, text);
+  if (app.mode === 'host' && app.net) {
+    broadcastFx({ kind: 'speech', seat: p.id, text });
+  }
+}
+
+function speakBuyOrSkip(pend, choice) {
+  if (!pend || pend.type !== 'buy_shop') return;
+  const actor = app.game?.players?.[pend.playerId];
+  speakPlayer(actor, choice?.action === 'buy' ? 'buy' : 'skip');
+}
+
+function maybeSpeakTurnLine() {
+  const g = app.game;
+  if (!g || app.mode === 'guest') return;
+  if (g.phase !== 'await_roll' || app.busy || isEventUiBlocking()) return;
+  const cur = currentPlayer(g);
+  if (!cur || cur.bankrupt || cur.resting) return;
+  const key = `${g.turn}-${g.currentPlayerIdx}-await_roll`;
+  if (app.lastTurnSpeechKey === key) return;
+  app.lastTurnSpeechKey = key;
+  speakPlayer(cur, 'turn');
+}
+
+function maybeSpeakBankrupt(g) {
+  if (!g || app.mode === 'guest') return;
+  if (!app.spokenBankrupt) app.spokenBankrupt = new Set();
+  for (const p of g.players || []) {
+    if (!p?.bankrupt || app.spokenBankrupt.has(p.id)) continue;
+    app.spokenBankrupt.add(p.id);
+    speakPlayer(p, 'bankrupt');
+  }
 }
 
 async function openLobby(role, prefill = {}) {
@@ -2119,6 +2154,9 @@ function playRemoteFx(data) {
       app.hideDiceResult = false;
       refreshGameUI();
     });
+  }
+  if (data.kind === 'speech' && data.seat != null && data.text) {
+    app.renderer?.showSpeech?.(data.seat, data.text);
   }
   if (data.kind === 'eventNpcHold' && data.npcId != null && data.from != null) {
     app.renderer?.holdToken(data.npcId, data.from);
@@ -3457,6 +3495,9 @@ function enterGame() {
   bindModalTools();
   bindModalDrag();
   app.lastTurnKey = null;
+  app.lastTurnSpeechKey = null;
+  app.spokenBankrupt = new Set();
+  app.spokenWin = false;
   saveRejoinSession();
   closeSideSheet();
   setSideTab('turn');
@@ -4353,10 +4394,8 @@ async function applyLocalAction(action) {
       if (result.warps?.length) armWarpHolds(result.warps);
       if (action.choice.action === 'buy' && pend.type === 'buy_shop') {
         audio.sfx.buy();
-        speakPlayer(app.game.players[pend.playerId], 'buy');
-      } else if (pend.type === 'buy_shop' && action.choice.action !== 'buy') {
-        speakPlayer(app.game.players[pend.playerId], 'skip');
       }
+      speakBuyOrSkip(pend, action.choice);
       if (result.fiveBuy) presentFiveBuyFx(result);
       if (result.monopolyBreak) presentMonopolyBreakFx(result);
       if (result.monopoly) presentMonopolyFx(result);
@@ -4443,6 +4482,7 @@ async function applyLocalAction(action) {
 async function resolveForkChoice(nextId) {
   const pid = app.game.currentPlayerIdx;
   noteActionActor(pid);
+  speakPlayer(app.game.players[pid], 'fork');
   const from = app.game.players[pid].pos;
   const result = chooseFork(app.game, nextId);
   if (!result.ok) return toast(result.error || '失敗');
@@ -4653,11 +4693,24 @@ async function continueAdvancing() {
 function onLandingSfx() {
   const g = app.game;
   if (!g) return;
-  if (g.phase === 'gameover') audio.sfx.win();
-  else if (g.pending?.type === 'buy_shop') { /* wait */ }
+  const actor = g.players[app.actionActorId] || currentPlayer(g);
+  if (g.phase === 'gameover') {
+    audio.sfx.win();
+    if (!app.spokenWin && app.mode !== 'guest') {
+      app.spokenWin = true;
+      speakPlayer(actor, 'win');
+    }
+  } else if (g.pending?.type === 'buy_shop') { /* wait */ }
   else if (g.logs[0]?.kind === 'toll') {
     audio.sfx.toll();
-    speakPlayer(currentPlayer(g), 'toll');
+    speakPlayer(actor, 'toll');
+  }
+  if (app.mode === 'guest' || !actor) return;
+  const node = getNode(g, actor.pos);
+  if (!node || g.pending?.type === 'buy_shop') return;
+  if (node.type === 'bank') speakPlayer(actor, 'bank');
+  else if (node.type === 'event' || node.type === 'scratch' || node.type === 'chance' || node.type === 'minigame') {
+    speakPlayer(actor, 'event');
   }
 }
 
@@ -4676,7 +4729,8 @@ async function playDiceOverlay(face, remote = false, opts = {}) {
   $('#dice-face').textContent = '?';
   $('#dice-face').classList.remove('pop');
   if (!remote) audio.sfx.dice();
-  speakPlayer(currentPlayer(app.game), 'roll');
+  // ゲストはホストが選んだセリフを speech 演出で受け取る。NPCの出目では喋らせない
+  if (!remote && !opts.label) speakPlayer(currentPlayer(app.game), 'roll');
 
   const start = performance.now();
   while (performance.now() - start < 1100) {
@@ -6182,6 +6236,7 @@ async function handleHostAction(from, data) {
       }
       if (result.state) commitGameState(result.state);
       if (result.warps?.length) armWarpHolds(result.warps);
+      speakBuyOrSkip(pend, action.choice);
       if (result.fiveBuy) presentFiveBuyFx(result);
       if (result.monopolyBreak) presentMonopolyBreakFx(result);
       if (result.monopoly) presentMonopolyFx(result);
@@ -6362,7 +6417,14 @@ function scheduleCpu() {
     }
 
     if (phase === 'await_choice') {
+      const pendType = app.game.pending?.type;
+      const pendPid = app.game.pending?.playerId;
       const result = cpuAct(app.game);
+      if (pendType === 'buy_shop') {
+        const recent = (app.game.logs || []).slice(0, 4).map((row) => row.text || '').join('\n');
+        if (recent.includes('を購入')) speakPlayer(app.game.players[pendPid], 'buy');
+        else if (recent.includes('見送り')) speakPlayer(app.game.players[pendPid], 'skip');
+      }
       if (result?.state) commitGameState(result.state);
       if (result?.warps?.length) armWarpHolds(result.warps);
       if (result?.fiveBuy) presentFiveBuyFx(result);
@@ -6735,6 +6797,8 @@ function refreshGameUI() {
   renderStockPanel(g);
   updateInspectPanel();
   maybeYourTurnChime();
+  maybeSpeakTurnLine();
+  maybeSpeakBankrupt(g);
   updateNudgeButton();
   // ログ再フラッシュでホスト／次手番が止まるのを防ぐ
   if (reconcileStaleEventFlash(g)) {
@@ -9672,6 +9736,10 @@ function showWinner(g) {
   bindResultsExportActions(buildResultsExportPayload(g, results));
   $('#btn-again').onclick = () => location.reload();
   audio.sfx.win();
+  if (!app.spokenWin && app.mode !== 'guest') {
+    app.spokenWin = true;
+    speakPlayer(results.winnerId != null ? g.players[results.winnerId] : null, 'win');
+  }
 }
 
 function fmtG(n) {
