@@ -9,11 +9,13 @@ import {
   rollOrderDie,
   reclaimOrderRollPlayer,
   markOrderRollPlayerLeft,
+  snapshotOrderRollPlayers,
+  gamePlayersInOrder,
   ORDER_DIE_MIN,
   ORDER_DIE_MAX,
 } from '../js/orderRoll.js';
 import { APP_VERSION } from '../js/version.js';
-import { PLAYER_COLORS, normalizeLobbyColors } from '../js/engine.js';
+import { PLAYER_COLORS, normalizeLobbyColors, createGame } from '../js/engine.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mainJs = readFileSync(join(root, 'js/main.js'), 'utf8');
@@ -113,5 +115,22 @@ describe('order roll & lobby helpers', () => {
     assert.equal(back.peerId, 'new-peer');
     assert.equal(back.disconnected, false);
     assert.deepEqual(orderRoll.pending, ['old-peer']);
+  });
+
+  it('keeps chosen characters after the turn order is rearranged', () => {
+    const seats = snapshotOrderRollPlayers([
+      { key: 'local-0', peerId: 'local-0', name: 'あなた', color: '#f00', characterId: 'iwa', isCPU: false },
+      { key: 'cpu-local-1', peerId: 'cpu-local-1', name: 'CPU1', color: '#0f0', characterId: 'akari', isCPU: true },
+      { key: 'cpu-local-2', peerId: 'cpu-local-2', name: 'CPU2', color: '#00f', characterId: 'lira', isCPU: true },
+    ]);
+    assert.deepEqual(seats.map((p) => p.characterId), ['iwa', 'akari', 'lira']);
+    const ordered = gamePlayersInOrder(seats, ['cpu-local-2', 'local-0', 'cpu-local-1']);
+    assert.deepEqual(ordered.map((p) => p.characterId), ['lira', 'iwa', 'akari']);
+    assert.deepEqual(ordered.map((p) => p.name), ['CPU2', 'あなた', 'CPU1']);
+    const g = createGame({ players: ordered, seed: 1 });
+    assert.deepEqual(g.players.map((p) => p.characterId), ['lira', 'iwa', 'akari']);
+    assert.match(mainJs, /snapshotOrderRollPlayers\(players\)/);
+    assert.match(mainJs, /gamePlayersInOrder\(o\.players, o\.finalOrder\)/);
+    assert.match(mainJs, /players: snapshotOrderRollPlayers\(o\.players \|\| \[\]\)/);
   });
 });
