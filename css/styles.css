@@ -1399,9 +1399,9 @@ button.pc-flag.peek-on {
 .seat-editors-compact {
   display: grid;
   gap: 0.2rem;
-  min-height: 0;
-  overflow: hidden;
-  flex: 1 1 auto;
+  min-height: 8.6rem;
+  overflow: visible;
+  flex: 0 0 auto;
 }
 .cpu-diff-picker {
   margin: 0;
@@ -1447,6 +1447,29 @@ button.pc-flag.peek-on {
   object-fit: contain;
   object-position: bottom;
 }
+.char-picker-lg .char-chip img {
+  width: 40px;
+  height: 52px;
+}
+.char-picker-lg .char-chip span { font-size: 0.82rem; }
+.color-picker-lg .color-swatch-btn {
+  width: 28px;
+  height: 28px;
+}
+.seat-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(0,0,0,0.22);
+  border-radius: 8px;
+  padding: 0.08rem 0.2rem;
+  cursor: pointer;
+}
+.seat-pick img { width: 22px; height: 28px; object-fit: contain; }
+.seat-row.seat-picked,
+.lobby-player.picked { outline: 1px solid #ffe08a; border-radius: 8px; }
+.shared-pickers { margin-top: 0.35rem; }
 .char-chip span { font-size: 0.72rem; }
 .char-chip.on { outline: 2px solid #ffe08a; }
 .char-chip:disabled { opacity: 0.35; cursor: not-allowed; }

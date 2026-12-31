@@ -556,11 +556,20 @@ function applyLobbyMapPreview(mapId) {
   });
 }
 
+function lobbyEditIndex() {
+  if (app.mode === 'host' && app.lobbyPickPeer) {
+    const picked = app.lobbyPlayers.findIndex((p) => p.peerId === app.lobbyPickPeer);
+    if (picked >= 0) return picked;
+  }
+  const myKey = myLobbyKey();
+  return app.lobbyPlayers.findIndex((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+}
+
 function applyLocalLobbyColor(color) {
   const next = normalizePlayerColor(color, 0, []);
-  app.lobbyColor = next;
-  const myKey = myLobbyKey();
-  const idx = app.lobbyPlayers.findIndex((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+  const idx = lobbyEditIndex();
+  const editingSelf = idx < 0 || !app.lobbyPlayers[idx]?.isCPU;
+  if (editingSelf) app.lobbyColor = next;
   if (idx >= 0) {
     const others = usedLobbyColors(lobbyPlayerKey(app.lobbyPlayers[idx]));
     app.lobbyPlayers[idx].color = normalizePlayerColor(next, idx, others);
@@ -583,11 +592,13 @@ function refreshLobbyColorPicker() {
   const box = $('#lobby-color-picker');
   if (!box) return;
   const myKey = app.lobbyPlayers.length ? myLobbyKey() : null;
-  const taken = myKey ? usedLobbyColors(myKey) : [];
+  const edit = app.lobbyPlayers[lobbyEditIndex()];
+  const taken = edit ? usedLobbyColors(lobbyPlayerKey(edit)) : (myKey ? usedLobbyColors(myKey) : []);
   // 未接続時は自分の希望色だけ
   const selected = (() => {
     if (!app.lobbyPlayers.length) return app.lobbyColor;
-    const me = app.lobbyPlayers.find((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+    const edit = app.lobbyPlayers[lobbyEditIndex()];
+    const me = edit || app.lobbyPlayers.find((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
     return me?.color || app.lobbyColor;
   })();
   renderColorPicker(box, selected, {
@@ -598,7 +609,7 @@ function refreshLobbyColorPicker() {
 
 function applyLocalLobbyChar(charId) {
   const myKey = myLobbyKey();
-  const idx = app.lobbyPlayers.findIndex((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+  const idx = lobbyEditIndex();
   if (idx >= 0) {
     const others = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.characterId);
     const next = normalizeCharacterId(charId, idx, others);
@@ -619,7 +630,8 @@ function refreshLobbyCharPicker() {
   const box = $('#lobby-char-picker');
   if (!box) return;
   const myKey = app.lobbyPlayers.length ? myLobbyKey() : null;
-  const me = app.lobbyPlayers.find((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+  const me = app.lobbyPlayers[lobbyEditIndex()]
+    || app.lobbyPlayers.find((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
   const selected = me?.characterId || CHARACTERS[0].id;
   const taken = app.lobbyPlayers.filter((p) => p !== me).map((p) => p.characterId);
   box.innerHTML = CHARACTERS.map((c) => {
@@ -1346,15 +1358,21 @@ function renderSeatEditors(count) {
       <input class="seat-name" data-i="${i}" value="${escapeHtml(name)}" maxlength="10" />
       <label class="seat-cpu"><input type="checkbox" data-cpu="${i}" ${i > 0 ? 'checked' : ''}/> CPU</label>
       <label class="seat-on"><input type="checkbox" data-on="${i}" ${i < count ? 'checked' : ''}/> 参加</label>
-      <div class="seat-color-block color-picker" data-seat-colors="${i}"></div>
-      <div class="seat-char-block char-picker" data-seat-chars="${i}"></div>
+      <button type="button" class="seat-pick" data-seat-pick="${i}" title="この席の色とキャラ">
+        <span class="seat-swatch" data-seat-swatch="${i}"></span>
+        <img data-seat-face="${i}" alt="" />
+      </button>
     `;
     box.appendChild(row);
-    const colorBox = row.querySelector(`[data-seat-colors="${i}"]`);
-    colorBox.dataset.color = defaultColor;
+    row.dataset.color = defaultColor;
+    row.dataset.char = CHARACTERS[i % CHARACTERS.length].id;
+    row.querySelector('.seat-pick')?.addEventListener('click', () => {
+      app.setupPickSeat = i;
+      renderSetupPalettes();
+    });
   }
-  renderSeatEditorsColorsOnly();
-  renderSeatEditorsCharsOnly();
+  if (app.setupPickSeat == null) app.setupPickSeat = 0;
+  renderSetupPalettes();
   box.querySelectorAll('input.seat-name').forEach((input) => {
     input.addEventListener('change', () => {
       const allNames = [0, 1, 2, 3].map((i) => (
@@ -1365,26 +1383,59 @@ function renderSeatEditors(count) {
   });
 }
 
-/** ローカル席の色ピッカーを、他席の使用色を踏まえて描き直す */
-function renderSeatEditorsColorsOnly() {
+function seatRow(i) {
+  return $(`#seat-editors .seat-row:nth-child(${i + 1})`);
+}
+
+function renderSetupPalettes() {
+  const seat = Math.max(0, Math.min(3, Number(app.setupPickSeat) || 0));
+  app.setupPickSeat = seat;
   for (let i = 0; i < 4; i++) {
-    const colorBox = $(`[data-seat-colors="${i}"]`);
-    if (!colorBox) continue;
-    const selected = colorBox.dataset.color || PLAYER_COLORS[i % PLAYER_COLORS.length];
-    const taken = [];
-    for (let j = 0; j < 4; j++) {
-      if (j === i) continue;
-      const other = $(`[data-seat-colors="${j}"]`)?.dataset.color;
-      if (other) taken.push(other);
+    const row = seatRow(i);
+    if (!row) continue;
+    row.classList.toggle('seat-picked', i === seat);
+    const sw = row.querySelector(`[data-seat-swatch="${i}"]`);
+    if (sw) sw.style.background = row.dataset.color || PLAYER_COLORS[i];
+    const face = row.querySelector(`[data-seat-face="${i}"]`);
+    const ch = CHARACTERS.find((c) => c.id === row.dataset.char) || CHARACTERS[i % CHARACTERS.length];
+    if (face) {
+      face.src = ch.sprite;
+      face.alt = ch.name;
     }
-    renderColorPicker(colorBox, selected, {
-      taken,
-      onPick: (c) => {
-        colorBox.dataset.color = c;
-        renderSeatEditorsColorsOnly();
-      },
-    });
   }
+  const row = seatRow(seat);
+  const takenColors = [];
+  const takenChars = [];
+  for (let j = 0; j < 4; j++) {
+    if (j === seat) continue;
+    const other = seatRow(j);
+    if (other?.dataset.color) takenColors.push(other.dataset.color);
+    if (other?.dataset.char) takenChars.push(other.dataset.char);
+  }
+  renderColorPicker($('#setup-color-palette'), row?.dataset.color, {
+    taken: takenColors,
+    onPick: (c) => {
+      if (row) row.dataset.color = c;
+      renderSetupPalettes();
+    },
+  });
+  const charBox = $('#setup-char-palette');
+  if (!charBox) return;
+  const selected = row?.dataset.char;
+  charBox.innerHTML = CHARACTERS.map((c) => {
+    const mine = c.id === selected;
+    const blocked = takenChars.includes(c.id) && !mine;
+    return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
+      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+    </button>`;
+  }).join('');
+  charBox.querySelectorAll('.char-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled || !row) return;
+      row.dataset.char = btn.dataset.char;
+      renderSetupPalettes();
+    });
+  });
 }
 
 function readSeatEditors() {
@@ -1392,44 +1443,15 @@ function readSeatEditors() {
   for (let i = 0; i < 4; i++) {
     const on = $(`input[data-on="${i}"]`)?.checked;
     if (!on) continue;
-    const colorBox = $(`[data-seat-colors="${i}"]`);
+    const row = seatRow(i);
     seats.push({
       name: $(`input.seat-name[data-i="${i}"]`)?.value || `P${i + 1}`,
-      color: colorBox?.dataset.color || PLAYER_COLORS[i % PLAYER_COLORS.length],
-      characterId: $(`[data-seat-chars="${i}"]`)?.dataset.char || CHARACTERS[i % CHARACTERS.length].id,
+      color: row?.dataset.color || PLAYER_COLORS[i % PLAYER_COLORS.length],
+      characterId: row?.dataset.char || CHARACTERS[i % CHARACTERS.length].id,
       isCPU: $(`input[data-cpu="${i}"]`)?.checked || false,
     });
   }
   return normalizeLobbyCharacters(normalizeLobbyColors(seats));
-}
-
-function renderSeatEditorsCharsOnly() {
-  for (let i = 0; i < 4; i++) {
-    const box = $(`[data-seat-chars="${i}"]`);
-    if (!box) continue;
-    if (!box.dataset.char) box.dataset.char = CHARACTERS[i % CHARACTERS.length].id;
-    const taken = [];
-    for (let j = 0; j < 4; j++) {
-      if (j === i) continue;
-      const other = $(`[data-seat-chars="${j}"]`)?.dataset.char;
-      if (other) taken.push(other);
-    }
-    box.dataset.char = normalizeCharacterId(box.dataset.char, i, taken);
-    box.innerHTML = CHARACTERS.map((c) => {
-      const mine = c.id === box.dataset.char;
-      const blocked = taken.includes(c.id) && !mine;
-      return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
-        <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
-      </button>`;
-    }).join('');
-    box.querySelectorAll('.char-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (btn.disabled) return;
-        box.dataset.char = btn.dataset.char;
-        renderSeatEditorsCharsOnly();
-      });
-    });
-  }
 }
 
 function speakPlayer(p, action, custom) {
@@ -1632,6 +1654,7 @@ async function openLobby(role, prefill = {}) {
       peerId: p.peerId,
       name: p.name,
       color: p.color,
+      characterId: p.characterId,
       isCPU: !!p.isCPU,
       key: p.peerId,
     }));
@@ -1669,22 +1692,19 @@ async function openLobby(role, prefill = {}) {
 function renderLobbyPlayers() {
   const box = $('#lobby-players');
   box.innerHTML = app.lobbyPlayers.map((p, i) => `
-    <div class="lobby-player" style="--pc:${p.color || PLAYER_COLORS[i % PLAYER_COLORS.length]}">
+    <div class="lobby-player${app.lobbyPickPeer === p.peerId ? ' picked' : ''}" data-peer="${escapeHtml(p.peerId)}" style="--pc:${p.color || PLAYER_COLORS[i % PLAYER_COLORS.length]}">
       <span class="lp-dot"></span>
       <span>${escapeHtml(p.name)}${p.isHost ? '（ホスト）' : ''}${p.isCPU ? '（CPU）' : ''}</span>
-      ${app.mode === 'host' && p.isCPU
-        ? `<div class="color-picker tiny" data-lobby-cpu-colors="${escapeHtml(p.peerId)}"></div>`
-        : ''}
     </div>
   `).join('');
   if (app.mode === 'host') {
-    box.querySelectorAll('[data-lobby-cpu-colors]').forEach((colorBox) => {
-      const peerId = colorBox.getAttribute('data-lobby-cpu-colors');
-      const pl = app.lobbyPlayers.find((x) => x.peerId === peerId);
-      if (!pl) return;
-      renderColorPicker(colorBox, pl.color, {
-        taken: usedLobbyColors(peerId),
-        onPick: (color) => setHostPlayerColor(peerId, color),
+    box.querySelectorAll('.lobby-player').forEach((row) => {
+      row.addEventListener('click', () => {
+        const peer = row.getAttribute('data-peer');
+        const pl = app.lobbyPlayers.find((x) => x.peerId === peer);
+        if (!pl || (!pl.isCPU && !pl.isHost)) return;
+        app.lobbyPickPeer = peer;
+        renderLobbyPlayers();
       });
     });
   }
