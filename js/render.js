@@ -66,10 +66,12 @@ const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
-const ISO_TH = 0.34;
-/** 奥（小さい row）ほど少し縮む。真横より少し上から見る角度 */
-const PERSP_FAR = 0.74;
-const TILE_DEPTH = 0.16;
+const TILE_DEPTH = 0.18;
+/** 斜め上からの透視カメラ。Three.js は描画・当たり判定の作り直しが大きいので、同じ投影を canvas で行う */
+const CAM_PITCH = 0.58;
+const CAM_Y = 5.4;
+const CAM_Z = 9.2;
+const CAM_FOCAL = 8.4;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -175,18 +177,32 @@ export function createRenderer(canvas) {
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
   function perspScale(row, rows) {
-    const n = Math.max(1, (rows || 1) - 1);
-    const t = Math.max(0, Math.min(1, row / n));
-    return PERSP_FAR + (1 - PERSP_FAR) * t;
+    return isoRel(0, row, 1, rows, 1).scale;
   }
 
-  function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1) {
-    const sc = perspScale(row, rows);
-    const mid = (cols - 1) / 2;
+  function camPoint(col, row, elev, rows, cols) {
+    const x = col - ((cols || 1) - 1) / 2;
+    const z = row;
+    const y = elev;
+    const dx = x;
+    const dy = y - CAM_Y;
+    const dz = z - ((rows || 1) - 1 + CAM_Z);
+    const cp = Math.cos(CAM_PITCH);
+    const sp = Math.sin(CAM_PITCH);
     return {
-      x: (col - mid) * size * sc,
-      y: row * size * ISO_TH * (0.78 + 0.22 * sc),
-      scale: sc,
+      cx: dx,
+      cy: dy * cp - dz * sp,
+      cz: dy * sp + dz * cp,
+    };
+  }
+
+  function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1, elev = 0) {
+    const p = camPoint(col, row, elev, rows, cols);
+    const depth = Math.max(0.45, -p.cz);
+    return {
+      x: (p.cx / depth) * CAM_FOCAL * size,
+      y: (-p.cy / depth) * CAM_FOCAL * size,
+      scale: (CAM_FOCAL / depth) * 0.18,
     };
   }
 
@@ -313,21 +329,20 @@ export function createRenderer(canvas) {
 
   /** 画面座標を盤の格子座標へ戻す（ズームのマウス中心用） */
   function screenToGrid(sx, sy, lay) {
-    const y = sy - lay.oy;
-    let lo = -2;
-    let hi = (lay.rows || 1) + 2;
-    for (let i = 0; i < 18; i++) {
-      const mid = (lo + hi) / 2;
-      const py = isoRel(0, mid, lay.size, lay.rows, lay.cols).y;
-      if (py < y) lo = mid;
-      else hi = mid;
-    }
-    const row = (lo + hi) / 2;
-    const rel = isoRel(0, row, lay.size, lay.rows, lay.cols);
-    const sc = rel.scale || 1;
-    const midCol = ((lay.cols || 1) - 1) / 2;
-    const col = midCol + (sx - lay.ox) / Math.max(1e-4, lay.size * sc);
-    return { col, row };
+    const px = (sx - lay.ox) / (CAM_FOCAL * lay.size);
+    const py = -((sy - lay.oy) / (CAM_FOCAL * lay.size));
+    // カメラ空間の視線をワールドへ戻し、地面 y=0 と交差させる
+    const cp = Math.cos(-CAM_PITCH);
+    const sp = Math.sin(-CAM_PITCH);
+    const dy = py * cp - (-1) * sp;
+    const dz = py * sp + (-1) * cp;
+    const dx = px;
+    if (Math.abs(dy) < 1e-5) return { col: 0, row: 0 };
+    const t = (0 - CAM_Y) / dy;
+    const x = dx * t;
+    const z = ((lay.rows || 1) - 1 + CAM_Z) + dz * t;
+    const mid = ((lay.cols || 1) - 1) / 2;
+    return { col: x + mid, row: z };
   }
 
   function zoomBy(delta, anchorX, anchorY) {
@@ -366,24 +381,18 @@ export function createRenderer(canvas) {
   function tilePoly(col, row, hop, size, ox, oy, inset = 0) {
     const rows = layout.rows || 1;
     const cols = layout.cols || 1;
-    const back = row - 0.46;
-    const front = row + 0.46;
-    const sc = perspScale(row, rows);
-    const yb = isoRel(col, back, size, rows, cols).y;
-    const yf = isoRel(col, front, size, rows, cols).y;
-    const xc = isoRel(col, row, size, rows, cols).x;
-    const shrink = inset * 2;
-    const w = Math.max(4, size * 0.9 * sc - shrink);
-    const wb = w;
-    const wf = w;
-    const xb = xc;
-    const xf = xc;
-    const hopPx = hop * size;
+    const k = inset > 0 ? Math.max(0.7, 1 - inset / Math.max(8, size * 0.45)) : 1;
+    const half = 0.46 * k;
+    const hopElev = hop * 0.35;
+    const corner = (c, r) => {
+      const p = isoRel(c, r, size, rows, cols, hopElev);
+      return { x: ox + p.x, y: oy + p.y };
+    };
     return {
-      tl: { x: ox + xb - wb / 2, y: oy + yb - hopPx },
-      tr: { x: ox + xb + wb / 2, y: oy + yb - hopPx },
-      br: { x: ox + xf + wf / 2, y: oy + yf - hopPx },
-      bl: { x: ox + xf - wf / 2, y: oy + yf - hopPx },
+      tl: corner(col - half, row - half),
+      tr: corner(col + half, row - half),
+      br: corner(col + half, row + half),
+      bl: corner(col - half, row + half),
     };
   }
 
@@ -1096,6 +1105,7 @@ export function createRenderer(canvas) {
       activePoly = tilePoly(vg.col, vg.row, vg.hop, size, ox, oy, 0);
       const x = pt.x;
       const y = pt.y;
+      const tilePx = Math.max(14, Math.hypot(activePoly.tr.x - activePoly.tl.x, activePoly.tr.y - activePoly.tl.y));
       const pad = size * 0.06;
       const r = size * 0.04;
       const sliding = !!anim.tileSlides[n.id];
@@ -1107,14 +1117,21 @@ export function createRenderer(canvas) {
       diamondPath(x, y, size, pad);
       // 手前の厚みで、マスの上に立っている感じを出す
       if (activePoly) {
-        const depth = Math.max(3, size * TILE_DEPTH * (perspScale(vg.row, layout.rows || 1)));
+        const rows = layout.rows || 1;
+        const cols = layout.cols || 1;
+        const drop = (c, r) => {
+          const p = isoRel(c, r, size, rows, cols, -TILE_DEPTH + vg.hop * 0.35);
+          return { x: ox + p.x, y: oy + p.y };
+        };
+        const fl = drop(vg.col - 0.46, vg.row + 0.46);
+        const fr = drop(vg.col + 0.46, vg.row + 0.46);
         ctx.beginPath();
         ctx.moveTo(activePoly.bl.x, activePoly.bl.y);
         ctx.lineTo(activePoly.br.x, activePoly.br.y);
-        ctx.lineTo(activePoly.br.x, activePoly.br.y + depth);
-        ctx.lineTo(activePoly.bl.x, activePoly.bl.y + depth);
+        ctx.lineTo(fr.x, fr.y);
+        ctx.lineTo(fl.x, fl.y);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(8, 16, 20, 0.55)';
+        ctx.fillStyle = 'rgba(8, 16, 20, 0.62)';
         ctx.fill();
       }
       diamondPath(x, y, size, pad);
@@ -1257,7 +1274,7 @@ export function createRenderer(canvas) {
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.fillStyle = '#fff';
-        ctx.font = `800 ${Math.max(8, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText((owner.name || '?').slice(0, 1), x + size * 0.28, y - size * 0.12);
@@ -1292,10 +1309,10 @@ export function createRenderer(canvas) {
         const labelAlpha = areaDim ? 0.35 : 1;
         ctx.save();
         ctx.globalAlpha = labelAlpha;
-        ctx.font = `700 ${Math.max(9, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `700 ${Math.max(8, tilePx * 0.2)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = '#fffef5';
           ctx.fillText(n.label.slice(0, 3), x, y - size * 0.06);
-        ctx.font = `800 ${Math.max(8, size * 0.14)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(7, tilePx * 0.16)}px "Zen Maru Gothic", sans-serif`;
         if (n.owner >= 0) {
           const closed = !!(n.eventHoliday || g.players[n.owner]?.shopsClosed);
           const toll = calcToll(g, n);
@@ -1307,19 +1324,19 @@ export function createRenderer(canvas) {
         }
         ctx.restore();
       } else if (n.type === 'mark') {
-        ctx.font = `900 ${Math.max(16, size * 0.42)}px "Fredoka", sans-serif`;
+        ctx.font = `900 ${Math.max(12, tilePx * 0.42)}px "Fredoka", sans-serif`;
         ctx.fillText(SUIT_LABELS[n.mark], x, y);
       } else if (n.type === 'minigame') {
-        ctx.font = `800 ${Math.max(9, size * 0.2)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.22)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(MINIGAME_ICON[n.game] || TYPE_ICON.minigame, x, y - size * 0.06);
-        ctx.font = `700 ${Math.max(8, size * 0.16)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `700 ${Math.max(7, tilePx * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
         ctx.fillText((n.label || '遊').slice(0, 3), x, y + size * 0.1);
       } else if (n.type === 'holiday' || n.type === 'event' || n.type === 'scratch') {
-        ctx.font = `800 ${Math.max(9, size * 0.22)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.24)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       } else {
-        ctx.font = `800 ${Math.max(11, size * 0.28)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(9, tilePx * 0.3)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       }
       if (sliding) ctx.restore();
@@ -1374,8 +1391,16 @@ export function createRenderer(canvas) {
       ctx.globalAlpha = ch.float ? 0.18 : 0.28;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (ch.float ? 0.14 : 0.22), layout.size * 0.08, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (ch.float ? 0.14 : 0.2), layout.size * 0.07, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+      // 自分の色の足元リング
+      ctx.save();
+      ctx.strokeStyle = p.color || '#fff';
+      ctx.lineWidth = Math.max(2, layout.size * 0.045);
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.28, layout.size * 0.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
         const sprW = sprH * (img.naturalWidth / img.naturalHeight);
@@ -1386,21 +1411,14 @@ export function createRenderer(canvas) {
         ctx.fillStyle = p.color;
         ctx.fill();
       }
-      if (isCurrent || warping) {
-        ctx.save();
-        ctx.strokeStyle = warping ? p.color : 'rgba(255,224,120,0.95)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.26, layout.size * 0.1, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
       const rad = layout.size * 0.16;
       const facings = tokenFacingAngles(g, p);
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        drawFacingChevron(pos.x, pos.y + forward - lift - sprH * 0.15, rad, facing, p.color, emph, scale);
+        const rx = Math.cos(facing) * layout.size * 0.34;
+        const ry = Math.sin(facing) * layout.size * 0.13;
+        drawFacingChevron(pos.x + rx, pos.y + layout.size * 0.02 + ry, rad * 0.85, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
       if (sp && sp.until > performance.now()) {
