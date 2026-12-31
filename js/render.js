@@ -66,14 +66,8 @@ const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
-const TILE_DEPTH = 0.18;
-/** 斜め上からの透視カメラ。Three.js は描画・当たり判定の作り直しが大きいので、同じ投影を canvas で行う */
-const CAM_PITCH = 0.58;
-const CAM_Y = 5.4;
-const CAM_Z = 9.2;
-const CAM_FOCAL = 8.4;
-/** 既定は周囲アップ（全体フィットより大きい） */
-const ZOOM_DEFAULT = 2.85;
+/** 平面の真上表示。全体が収まる倍率を 1 とする */
+const ZOOM_DEFAULT = 1;
 /** スマホはデスクトップの2倍まで拡大可 */
 const ZOOM_MAX_MOBILE = ZOOM_MAX_DESKTOP * 2;
 const ZOOM_STEP = 0.15;
@@ -122,7 +116,7 @@ export function createRenderer(canvas) {
   let userZoom = ZOOM_DEFAULT;
   let panX = 0;
   let panY = 0;
-  let followOn = true;
+  let followOn = false;
   /** @type {Record<number, HTMLImageElement>} */
   const spriteCache = {};
   /** @type {Record<number, {text:string, until:number}>} */
@@ -159,12 +153,15 @@ export function createRenderer(canvas) {
     const parent = canvas.parentElement;
     const w = parent?.clientWidth || 640;
     const h = parent?.clientHeight || 640;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
+    // 端末の画素密度で描き直し、拡大時にキャンバスを引き伸ばさない
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (userZoom <= 1.001) {
       panX = 0;
       panY = 0;
@@ -176,85 +173,42 @@ export function createRenderer(canvas) {
   }
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
-  function perspScale(row, rows) {
-    return isoRel(0, row, 1, rows, 1).scale;
+  function perspScale() {
+    return 1;
   }
 
-  function camPoint(col, row, elev, rows, cols) {
-    const x = col - ((cols || 1) - 1) / 2;
-    const z = row;
-    const y = elev;
-    const dx = x;
-    const dy = y - CAM_Y;
-    const dz = z - ((rows || 1) - 1 + CAM_Z);
-    const cp = Math.cos(CAM_PITCH);
-    const sp = Math.sin(CAM_PITCH);
-    return {
-      cx: dx,
-      cy: dy * cp - dz * sp,
-      cz: dy * sp + dz * cp,
-    };
-  }
-
+  /** 平面座標。ox,oy は盤の左上で、返す値はマス中心までの相対位置 */
   function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1, elev = 0) {
-    const p = camPoint(col, row, elev, rows, cols);
-    const depth = Math.max(0.45, -p.cz);
     return {
-      x: (p.cx / depth) * CAM_FOCAL * size,
-      y: (-p.cy / depth) * CAM_FOCAL * size,
-      scale: (CAM_FOCAL / depth) * 0.18,
+      x: (col + 0.5) * size,
+      y: (row + 0.5) * size - elev * size,
+      scale: 1,
     };
   }
 
   function isoBoardBox(g, size) {
     const rows = g.rows || 1;
     const cols = g.cols || 1;
-    const pts = [];
-    for (const col of [-0.5, cols - 0.5]) {
-      for (const row of [-0.5, rows - 0.5]) {
-        pts.push(isoRel(col, row, size, rows, cols));
-      }
-    }
-    const xs = pts.map((p) => p.x);
-    const ys = pts.map((p) => p.y);
-    const minX = Math.min(...xs) - size * 0.15;
-    const maxX = Math.max(...xs) + size * 0.15;
-    const minY = Math.min(...ys) - size * 1.5;
-    const maxY = Math.max(...ys) + size * 0.35;
-    return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
+    return { minX: 0, maxX: cols * size, minY: 0, maxY: rows * size, w: cols * size, h: rows * size };
   }
 
   function fitCellSize(g, viewW, viewH, insets = currentUiInsets()) {
     const availW = Math.max(80, viewW - insets.left - insets.right);
     const availH = Math.max(80, viewH - insets.top - insets.bottom);
-    const unit = isoBoardBox(g, 1);
-    return Math.min(availW / Math.max(1, unit.w), availH / Math.max(1, unit.h));
+    return Math.min(availW / Math.max(1, g.cols), availH / Math.max(1, g.rows));
   }
 
   function clampPan(g, viewW, viewH, size, ox, oy, insets = currentUiInsets()) {
-    const box = isoBoardBox(g, size);
-    const minLeft = insets.left;
-    const maxRight = viewW - insets.right;
-    const minTop = insets.top;
-    const maxBot = viewH - insets.bottom;
-    // ox,oy はタイル(0,0)中心。盤の左端 = ox+minX
-    const boardLeft = ox + box.minX;
-    const boardTop = oy + box.minY;
-    let dx = 0;
-    let dy = 0;
-    if (box.w <= maxRight - minLeft) {
-      dx = (minLeft + maxRight) / 2 - (boardLeft + box.w / 2);
-    } else {
-      if (boardLeft > minLeft) dx = minLeft - boardLeft;
-      if (boardLeft + box.w + dx < maxRight) dx = maxRight - (boardLeft + box.w);
-    }
-    if (box.h <= maxBot - minTop) {
-      dy = (minTop + maxBot) / 2 - (boardTop + box.h / 2);
-    } else {
-      if (boardTop > minTop) dy = minTop - boardTop;
-      if (boardTop + box.h + dy < maxBot) dy = maxBot - (boardTop + box.h);
-    }
-    return { ox: ox + dx, oy: oy + dy };
+    const boardW = size * g.cols;
+    const boardH = size * g.rows;
+    const minOx = Math.min(insets.left, viewW - insets.right - boardW);
+    const maxOx = Math.max(insets.left, viewW - insets.right - boardW);
+    const minOy = Math.min(insets.top, viewH - insets.bottom - boardH);
+    const maxOy = Math.max(insets.top, viewH - insets.bottom - boardH);
+    return {
+      ox: Math.min(Math.max(minOx, maxOx), Math.max(Math.min(minOx, maxOx), ox)),
+      oy: Math.min(Math.max(minOy, maxOy), Math.max(Math.min(minOy, maxOy), oy)),
+    };
   }
 
   function computeLayout(g, viewW, viewH) {
@@ -269,25 +223,13 @@ export function createRenderer(canvas) {
     }
     const fit = fitCellSize(g, viewW, viewH, insets);
     const size = fit * userZoom;
-    const box = isoBoardBox(g, size);
+    const boardW = size * g.cols;
+    const boardH = size * g.rows;
     const contentW = viewW - insets.left - insets.right;
     const contentH = viewH - insets.top - insets.bottom;
-    let ox0 = insets.left + (contentW - box.w) / 2 - box.minX + panX;
-    let oy0 = insets.top + (contentH - box.h) / 2 - box.minY + panY;
-    if (followOn && userZoom > 1.05) {
-      const cur = g.players?.[g.currentPlayerIdx];
-      const node = cur && g.map.find((n) => n.id === cur.pos);
-      if (node) {
-        const rel = isoRel(node.col, node.row, size);
-        const cx = insets.left + contentW / 2;
-        const cy = insets.top + contentH / 2 + size * 0.15;
-        ox0 = cx - rel.x + panX * 0.15;
-        oy0 = cy - rel.y + panY * 0.15;
-      }
-    }
-    const clamped = followOn && userZoom > 1.05
-      ? { ox: ox0, oy: oy0 }
-      : clampPan(g, viewW, viewH, size, ox0, oy0, insets);
+    const ox0 = insets.left + (contentW - boardW) / 2 + panX;
+    const oy0 = insets.top + (contentH - boardH) / 2 + panY;
+    const clamped = clampPan(g, viewW, viewH, size, ox0, oy0, insets);
     return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom, rows: g.rows, cols: g.cols };
   }
 
@@ -319,7 +261,12 @@ export function createRenderer(canvas) {
     const before = computeLayout(g, viewW, viewH);
     const grid = screenToGrid(ax, ay, before);
 
-    userZoom = next;
+    userZoom = next <= 1.001 ? 1 : next;
+    if (userZoom === 1) {
+      panX = 0;
+      panY = 0;
+      return userZoom;
+    }
     const after = computeLayout(g, viewW, viewH);
     const rel = isoRel(grid.col, grid.row, after.size, after.rows, after.cols);
     panX += ax - (after.ox + rel.x);
@@ -329,20 +276,10 @@ export function createRenderer(canvas) {
 
   /** 画面座標を盤の格子座標へ戻す（ズームのマウス中心用） */
   function screenToGrid(sx, sy, lay) {
-    const px = (sx - lay.ox) / (CAM_FOCAL * lay.size);
-    const py = -((sy - lay.oy) / (CAM_FOCAL * lay.size));
-    // カメラ空間の視線をワールドへ戻し、地面 y=0 と交差させる
-    const cp = Math.cos(-CAM_PITCH);
-    const sp = Math.sin(-CAM_PITCH);
-    const dy = py * cp - (-1) * sp;
-    const dz = py * sp + (-1) * cp;
-    const dx = px;
-    if (Math.abs(dy) < 1e-5) return { col: 0, row: 0 };
-    const t = (0 - CAM_Y) / dy;
-    const x = dx * t;
-    const z = ((lay.rows || 1) - 1 + CAM_Z) + dz * t;
-    const mid = ((lay.cols || 1) - 1) / 2;
-    return { col: x + mid, row: z };
+    return {
+      col: lay.size > 0 ? (sx - lay.ox) / lay.size - 0.5 : 0,
+      row: lay.size > 0 ? (sy - lay.oy) / lay.size - 0.5 : 0,
+    };
   }
 
   function zoomBy(delta, anchorX, anchorY) {
@@ -366,8 +303,8 @@ export function createRenderer(canvas) {
   }
 
   function focusFollow() {
-    followOn = true;
-    userZoom = Math.max(userZoom, ZOOM_DEFAULT);
+    followOn = false;
+    userZoom = 1;
     panX = 0;
     panY = 0;
     return userZoom;
@@ -382,7 +319,7 @@ export function createRenderer(canvas) {
     const rows = layout.rows || 1;
     const cols = layout.cols || 1;
     const k = inset > 0 ? Math.max(0.7, 1 - inset / Math.max(8, size * 0.45)) : 1;
-    const half = 0.46 * k;
+    const half = 0.5 * k;
     const hopElev = hop * 0.35;
     const corner = (c, r) => {
       const p = isoRel(c, r, size, rows, cols, hopElev);
@@ -399,9 +336,9 @@ export function createRenderer(canvas) {
   function footPoint(col, row, hop, size, ox, oy) {
     const poly = tilePoly(col, row, hop, size, ox, oy, 0);
     return {
-      x: (poly.bl.x + poly.br.x) / 2,
-      y: (poly.bl.y + poly.br.y) / 2 - size * 0.02,
-      scale: perspScale(row, layout.rows || 1),
+      x: (poly.tl.x + poly.tr.x) / 2,
+      y: (poly.bl.y + poly.br.y) / 2 - size * 0.04,
+      scale: 1,
     };
   }
 
@@ -418,6 +355,12 @@ export function createRenderer(canvas) {
   function diamondPath(_cx, _cy, _size, inset = 0) {
     const poly = activePoly;
     if (!poly) return;
+    const x = Math.min(poly.tl.x, poly.bl.x) + inset;
+    const y = Math.min(poly.tl.y, poly.tr.y) + inset;
+    const w = Math.max(poly.tr.x, poly.br.x) - Math.min(poly.tl.x, poly.bl.x) - inset * 2;
+    const h = Math.max(poly.bl.y, poly.br.y) - Math.min(poly.tl.y, poly.tr.y) - inset * 2;
+    roundRect(ctx, x, y, w, h, Math.max(2, layout.size * 0.04));
+    return;
     const c = {
       x: (poly.tl.x + poly.tr.x + poly.br.x + poly.bl.x) / 4,
       y: (poly.tl.y + poly.tr.y + poly.br.y + poly.bl.y) / 4,
@@ -1115,26 +1058,6 @@ export function createRenderer(canvas) {
         ctx.shadowBlur = size * 0.22;
       }
       diamondPath(x, y, size, pad);
-      // 手前の厚みで、マスの上に立っている感じを出す
-      if (activePoly) {
-        const rows = layout.rows || 1;
-        const cols = layout.cols || 1;
-        const drop = (c, r) => {
-          const p = isoRel(c, r, size, rows, cols, -TILE_DEPTH + vg.hop * 0.35);
-          return { x: ox + p.x, y: oy + p.y };
-        };
-        const fl = drop(vg.col - 0.46, vg.row + 0.46);
-        const fr = drop(vg.col + 0.46, vg.row + 0.46);
-        ctx.beginPath();
-        ctx.moveTo(activePoly.bl.x, activePoly.bl.y);
-        ctx.lineTo(activePoly.br.x, activePoly.br.y);
-        ctx.lineTo(fr.x, fr.y);
-        ctx.lineTo(fl.x, fl.y);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(8, 16, 20, 0.62)';
-        ctx.fill();
-      }
-      diamondPath(x, y, size, pad);
 
       let fill = '#2a4050';
       let stroke = 'rgba(255,255,255,0.15)';
@@ -1378,32 +1301,59 @@ export function createRenderer(canvas) {
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
-      const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
       const acting = isCurrent;
-      // 通常はマス一辺の約1/3。手番だけ従来の大きさ
-      const standH = acting ? (layout.size * 0.42) / 0.48 : layout.size / 3;
-      const charScale = Math.max(0.2, Number(ch.scale) || 1);
-      let sprH = ch.float
-        ? standH * charScale
-        : (acting ? (layout.size * 0.42) / headFrac : (layout.size / 3) * (0.48 / headFrac));
-      const lift = ch.float ? Math.max(layout.size * 0.06, standH * 0.38 - sprH * 0.12) : 0;
-      const forward = acting ? layout.size * 0.06 : 0;
-      const sharing = list.length > 1 && list.some((o) => o.id === g.currentPlayerIdx);
-      if (sharing && !acting) {
-        const others = list.filter((o) => o.id !== g.currentPlayerIdx);
-        const oi = Math.max(0, others.indexOf(p));
-        pos.y -= layout.size * 0.2;
-        pos.x += (oi - (others.length - 1) / 2) * layout.size * 0.22;
-      } else if (!sharing && list.length > 1) {
-        pos.x += (idx - (list.length - 1) / 2) * layout.size * 0.16;
-      }
       const img = spriteFor(p.characterId);
+      const aspect = img && img.naturalWidth && img.naturalHeight
+        ? img.naturalWidth / img.naturalHeight
+        : 0.62;
+      const inset = layout.size * 0.04;
+      const sharing = list.some((o) => o.id === g.currentPlayerIdx);
+      const others = list.filter((o) => o.id !== g.currentPlayerIdx);
+      // 手番はマスの下側 2/3。同じマスの他キャラは上側 1/3 に収める
+      let sprH = acting ? layout.size * (2 / 3) : layout.size / 3;
+      if (!acting && sharing) sprH = layout.size / 3 * 0.9;
+      else if (!acting && list.length > 1) sprH = layout.size * 0.42;
+      let sprW = sprH * aspect;
+      const maxW = acting
+        ? layout.size - inset * 2
+        : Math.max(8, (layout.size - inset * 2) / Math.max(1, sharing ? others.length : list.length));
+      if (sprW > maxW) {
+        sprW = maxW;
+        sprH = sprW / aspect;
+      }
+      const movingNow = !!anim.moves[p.id] || warping;
+      if (!movingNow) {
+        const node = g.map.find((n) => n.id === key);
+        const vg = node ? visualGridPos(node) : null;
+        if (vg) {
+          const tileLeft = layout.ox + vg.col * layout.size;
+          const tileTop = layout.oy + vg.row * layout.size - vg.hop * layout.size;
+          if (acting) {
+            pos.x = tileLeft + layout.size / 2;
+            pos.y = tileTop + layout.size - inset;
+          } else if (sharing) {
+            const oi = Math.max(0, others.indexOf(p));
+            const slot = (layout.size - inset * 2) / Math.max(1, others.length);
+            pos.x = tileLeft + inset + slot * (oi + 0.5);
+            pos.y = tileTop + layout.size / 3 - inset * 0.4;
+          } else if (list.length > 1) {
+            const slot = (layout.size - inset * 2) / list.length;
+            pos.x = tileLeft + inset + slot * (idx + 0.5);
+            pos.y = tileTop + layout.size - inset;
+          } else {
+            pos.x = tileLeft + layout.size / 2;
+            pos.y = tileTop + layout.size - inset;
+          }
+        }
+      }
+      const lift = 0;
+      const forward = 0;
       // 足元の影（厚みなしの2D立ち絵）。浮遊キャラの影は地面に残す
       ctx.save();
       ctx.globalAlpha = ch.float ? 0.18 : 0.28;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.2 : 0.1), layout.size * 0.05, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y - layout.size * 0.03, layout.size * (acting ? 0.18 : 0.08), layout.size * 0.04, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       // 自分の色の足元リング
@@ -1411,11 +1361,10 @@ export function createRenderer(canvas) {
       ctx.strokeStyle = p.color || '#fff';
       ctx.lineWidth = Math.max(2, layout.size * 0.045);
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.28 : 0.14), layout.size * (acting ? 0.1 : 0.055), 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y - layout.size * 0.03, layout.size * (acting ? 0.24 : 0.1), layout.size * (acting ? 0.07 : 0.035), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
-        const sprW = sprH * (img.naturalWidth / img.naturalHeight);
         ctx.drawImage(img, pos.x - sprW / 2, pos.y + forward - lift - sprH, sprW, sprH);
       } else {
         ctx.beginPath();
@@ -1423,14 +1372,14 @@ export function createRenderer(canvas) {
         ctx.fillStyle = p.color;
         ctx.fill();
       }
-      const rad = layout.size * 0.16;
+      const rad = layout.size * (acting ? 0.1 : 0.06);
       const facings = tokenFacingAngles(g, p);
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        const rx = Math.cos(facing) * layout.size * (acting ? 0.34 : 0.18);
-        const ry = Math.sin(facing) * layout.size * (acting ? 0.13 : 0.07);
-        drawFacingChevron(pos.x + rx, pos.y + layout.size * 0.02 + ry, rad * 0.85, facing, p.color, emph, scale);
+        const rx = Math.cos(facing) * layout.size * (acting ? 0.22 : 0.1);
+        const ry = Math.sin(facing) * layout.size * (acting ? 0.08 : 0.04);
+        drawFacingChevron(pos.x + rx, pos.y - layout.size * 0.06 + ry, rad, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
       if (sp && sp.until > performance.now()) {
