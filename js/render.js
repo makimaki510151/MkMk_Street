@@ -66,9 +66,10 @@ const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
-const ISO_TH = 0.62;
-/** 奥（小さい row）ほど縮む。列は左右、行は手前へ。斜め45度ではない */
-const PERSP_FAR = 0.46;
+const ISO_TH = 0.34;
+/** 奥（小さい row）ほど少し縮む。真横より少し上から見る角度 */
+const PERSP_FAR = 0.74;
+const TILE_DEPTH = 0.16;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -300,24 +301,33 @@ export function createRenderer(canvas) {
 
     followOn = false;
     const before = computeLayout(g, viewW, viewH);
-    const dx = ax - before.ox;
-    const dy = ay - before.oy;
-    const tw = before.size;
-    const th = before.size * ISO_TH;
-    const col = tw > 0 ? (dx / (tw / 2) + dy / (th / 2)) / 2 : 0;
-    const row = th > 0 ? (dy / (th / 2) - dx / (tw / 2)) / 2 : 0;
+    const grid = screenToGrid(ax, ay, before);
 
     userZoom = next;
-    const insets = currentUiInsets();
-    const fit = fitCellSize(g, viewW, viewH, insets);
-    const size = fit * userZoom;
-    const rel = isoRel(col, row, size);
-    panX += ax - (before.ox); // keep layout stable then recompute pan from anchor
-    // アンカー点が同じ画面位置に残るよう ox を合わせる
-    const afterGuess = computeLayout(g, viewW, viewH);
-    panX += ax - (afterGuess.ox + rel.x);
-    panY += ay - (afterGuess.oy + rel.y);
+    const after = computeLayout(g, viewW, viewH);
+    const rel = isoRel(grid.col, grid.row, after.size, after.rows, after.cols);
+    panX += ax - (after.ox + rel.x);
+    panY += ay - (after.oy + rel.y);
     return userZoom;
+  }
+
+  /** 画面座標を盤の格子座標へ戻す（ズームのマウス中心用） */
+  function screenToGrid(sx, sy, lay) {
+    const y = sy - lay.oy;
+    let lo = -2;
+    let hi = (lay.rows || 1) + 2;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      const py = isoRel(0, mid, lay.size, lay.rows, lay.cols).y;
+      if (py < y) lo = mid;
+      else hi = mid;
+    }
+    const row = (lo + hi) / 2;
+    const rel = isoRel(0, row, lay.size, lay.rows, lay.cols);
+    const sc = rel.scale || 1;
+    const midCol = ((lay.cols || 1) - 1) / 2;
+    const col = midCol + (sx - lay.ox) / Math.max(1e-4, lay.size * sc);
+    return { col, row };
   }
 
   function zoomBy(delta, anchorX, anchorY) {
@@ -374,6 +384,15 @@ export function createRenderer(canvas) {
       tr: { x: ox + xb + wb / 2, y: oy + yb - hopPx },
       br: { x: ox + xf + wf / 2, y: oy + yf - hopPx },
       bl: { x: ox + xf - wf / 2, y: oy + yf - hopPx },
+    };
+  }
+
+  function footPoint(col, row, hop, size, ox, oy) {
+    const poly = tilePoly(col, row, hop, size, ox, oy, 0);
+    return {
+      x: (poly.bl.x + poly.br.x) / 2,
+      y: (poly.bl.y + poly.br.y) / 2 - size * 0.02,
+      scale: perspScale(row, layout.rows || 1),
     };
   }
 
@@ -571,6 +590,13 @@ export function createRenderer(canvas) {
     if (!n) return null;
     const vg = visualGridPos(n);
     return isoPoint(vg.col, vg.row, vg.hop, layout.size, layout.ox, layout.oy);
+  }
+
+  function tokenAnchor(g, nodeId) {
+    const n = g.map.find((x) => x.id === nodeId);
+    if (!n) return null;
+    const vg = visualGridPos(n);
+    return footPoint(vg.col, vg.row, vg.hop, layout.size, layout.ox, layout.oy);
   }
 
   /** 2マス間の向き（ラジアン）。同一点なら null */
@@ -847,12 +873,12 @@ export function createRenderer(canvas) {
   }
 
   function tokenDrawPos(g, p, stackIndex, stackCount) {
-    const oxf = (stackIndex - (stackCount - 1) / 2) * layout.size * 0.22;
+    const oxf = (stackIndex - (stackCount - 1) / 2) * layout.size * 0.34;
     const wv = anim.warps[p.id];
     if (wv) {
       const t = warpProgress(wv);
-      const a = nodeCenter(g, wv.fromId);
-      const b = nodeCenter(g, wv.toId);
+      const a = tokenAnchor(g, wv.fromId);
+      const b = tokenAnchor(g, wv.toId);
       if (a && b) {
         const lift = Math.max(layout.size * 1.8, Math.hypot(b.x - a.x, b.y - a.y) * 0.35);
         const fly = warpFlyT(t);
@@ -866,8 +892,8 @@ export function createRenderer(canvas) {
     if (mv) {
       const t = Math.min(1, (performance.now() - mv.start) / mv.dur);
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      const a = nodeCenter(g, mv.fromId);
-      const b = nodeCenter(g, mv.toId);
+      const a = tokenAnchor(g, mv.fromId);
+      const b = tokenAnchor(g, mv.toId);
       if (a && b) {
         const hop = Math.sin(Math.PI * ease) * layout.size * 0.55;
         if (t >= 1) delete anim.moves[p.id];
@@ -877,10 +903,10 @@ export function createRenderer(canvas) {
     // 論理 pos が先にワープ先へ進んでいても、演出完了までは出発側に留める
     const holdId = anim.holds[p.id];
     if (holdId != null) {
-      const hc = nodeCenter(g, holdId);
+      const hc = tokenAnchor(g, holdId);
       if (hc) return { x: hc.x + oxf, y: hc.y };
     }
-    const c = nodeCenter(g, p.pos);
+    const c = tokenAnchor(g, p.pos);
     if (!c) return null;
     return { x: c.x + oxf, y: c.y };
   }
@@ -1077,6 +1103,19 @@ export function createRenderer(canvas) {
         ctx.save();
         ctx.shadowColor = 'rgba(255, 224, 138, 0.55)';
         ctx.shadowBlur = size * 0.22;
+      }
+      diamondPath(x, y, size, pad);
+      // 手前の厚みで、マスの上に立っている感じを出す
+      if (activePoly) {
+        const depth = Math.max(3, size * TILE_DEPTH * (perspScale(vg.row, layout.rows || 1)));
+        ctx.beginPath();
+        ctx.moveTo(activePoly.bl.x, activePoly.bl.y);
+        ctx.lineTo(activePoly.br.x, activePoly.br.y);
+        ctx.lineTo(activePoly.br.x, activePoly.br.y + depth);
+        ctx.lineTo(activePoly.bl.x, activePoly.bl.y + depth);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(8, 16, 20, 0.55)';
+        ctx.fill();
       }
       diamondPath(x, y, size, pad);
 
@@ -1319,13 +1358,16 @@ export function createRenderer(canvas) {
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
       const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
-      const standH = (layout.size * 0.78) / 0.48;
+      const acting = isCurrent;
+      const standH = (layout.size * 0.42) / 0.48;
       const charScale = Math.max(0.2, Number(ch.scale) || 1);
-      const sprH = ch.float
+      let sprH = ch.float
         ? standH * charScale
-        : (layout.size * 0.78) / headFrac;
-      // 浮遊キャラは立ちキャラの頭より少し低い位置に頭頂を置く
-      const lift = ch.float ? Math.max(layout.size * 0.18, standH - sprH - layout.size * 0.12) : 0;
+        : (layout.size * 0.42) / headFrac;
+      if (acting) sprH *= 1.16;
+      // 浮遊キャラは立ちキャラより低く、少し下げて浮かべる
+      const lift = ch.float ? Math.max(layout.size * 0.08, standH * 0.42 - sprH * 0.15) : 0;
+      const forward = acting ? layout.size * 0.08 : 0;
       const img = spriteFor(p.characterId);
       // 足元の影（厚みなしの2D立ち絵）。浮遊キャラの影は地面に残す
       ctx.save();
@@ -1337,7 +1379,7 @@ export function createRenderer(canvas) {
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
         const sprW = sprH * (img.naturalWidth / img.naturalHeight);
-        ctx.drawImage(img, pos.x - sprW / 2, pos.y - lift - sprH, sprW, sprH);
+        ctx.drawImage(img, pos.x - sprW / 2, pos.y + forward - lift - sprH, sprW, sprH);
       } else {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y - layout.size * 0.3, layout.size * 0.16, 0, Math.PI * 2);
@@ -1358,7 +1400,7 @@ export function createRenderer(canvas) {
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        drawFacingChevron(pos.x, pos.y - lift - sprH * 0.15, rad, facing, p.color, emph, scale);
+        drawFacingChevron(pos.x, pos.y + forward - lift - sprH * 0.15, rad, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
       if (sp && sp.until > performance.now()) {
@@ -1366,7 +1408,7 @@ export function createRenderer(canvas) {
         ctx.font = `700 ${Math.max(11, layout.size * 0.2)}px "Zen Maru Gothic", sans-serif`;
         const tw = ctx.measureText(label).width + 14;
         const bx = pos.x - tw / 2;
-        const by = pos.y - lift - sprH - 18;
+        const by = pos.y + forward - lift - sprH - 18;
         ctx.fillStyle = 'rgba(255,252,240,0.94)';
         roundRect(ctx, bx, by, tw, 22, 8);
         ctx.fill();
