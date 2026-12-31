@@ -865,11 +865,16 @@ body.your-turn #btn-roll:not(:disabled) {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
   color: var(--accent-strong);
 }
-.board-zoom #btn-zoom-fit {
+.board-zoom #btn-zoom-fit,
+.board-zoom #btn-view-mode {
   min-width: 2.6rem;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+.board-zoom #btn-view-mode[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+  color: var(--accent-strong);
 }
 #inspect {
   position: absolute;

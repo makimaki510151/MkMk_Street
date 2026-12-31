@@ -67,11 +67,14 @@ const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
 const TILE_DEPTH = 0.18;
-/** 斜め上からの透視カメラ。Three.js は描画・当たり判定の作り直しが大きいので、同じ投影を canvas で行う */
-const CAM_PITCH = 0.58;
-const CAM_Y = 5.4;
-const CAM_Z = 9.2;
+/** 半球カメラ。ステージ中心を見ながら、真横近くから真上近くまで回す */
+const CAM_PITCH_DEFAULT = 0.58;
+const CAM_PITCH_MIN = 0.22;
+const CAM_PITCH_MAX = 1.42;
+const CAM_RADIUS = 11.4;
 const CAM_FOCAL = 8.4;
+const ORBIT_YAW_SENS = 0.008;
+const ORBIT_PITCH_SENS = 0.006;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -123,6 +126,12 @@ export function createRenderer(canvas) {
   let panX = 0;
   let panY = 0;
   let followOn = true;
+  /** orbit=半球カメラ / top=昔の真上全体表示 */
+  let viewMode = 'orbit';
+  let camYaw = 0;
+  let camPitch = CAM_PITCH_DEFAULT;
+  /** @type {null | {pos:{x:number,y:number,z:number}, right:{x:number,y:number,z:number}, up:{x:number,y:number,z:number}, forward:{x:number,y:number,z:number}}} */
+  let camBasis = null;
   /** @type {Record<number, HTMLImageElement>} */
   const spriteCache = {};
   /** @type {Record<number, {text:string, until:number}>} */
@@ -177,28 +186,82 @@ export function createRenderer(canvas) {
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
   function perspScale(row, rows) {
-    return isoRel(0, row, 1, rows, 1).scale;
+    return isoRel(0, row, 1, rows, layout.cols || 1).scale;
+  }
+
+  function isTopView() {
+    return viewMode === 'top';
+  }
+
+  function worldOf(col, row, elev, rows, cols) {
+    return {
+      x: col - ((cols || 1) - 1) / 2,
+      y: elev,
+      z: row - ((rows || 1) - 1) / 2,
+    };
+  }
+
+  function ensureCamBasis(rows = layout.rows || 1, cols = layout.cols || 1) {
+    if (camBasis && camBasis.rows === rows && camBasis.cols === cols
+      && camBasis.yaw === camYaw && camBasis.pitch === camPitch) {
+      return camBasis;
+    }
+    const target = { x: 0, y: 0.12, z: 0 };
+    const horiz = Math.cos(camPitch) * CAM_RADIUS;
+    const pos = {
+      x: Math.sin(camYaw) * horiz,
+      y: Math.sin(camPitch) * CAM_RADIUS,
+      z: Math.cos(camYaw) * horiz,
+    };
+    let fx = target.x - pos.x;
+    let fy = target.y - pos.y;
+    let fz = target.z - pos.z;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fz;
+    let ry = 0;
+    let rz = -fx;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+    camBasis = {
+      rows,
+      cols,
+      yaw: camYaw,
+      pitch: camPitch,
+      pos,
+      right: { x: rx, y: ry, z: rz },
+      up: { x: ux, y: uy, z: uz },
+      forward: { x: fx, y: fy, z: fz },
+    };
+    return camBasis;
   }
 
   function camPoint(col, row, elev, rows, cols) {
-    const x = col - ((cols || 1) - 1) / 2;
-    const z = row;
-    const y = elev;
-    const dx = x;
-    const dy = y - CAM_Y;
-    const dz = z - ((rows || 1) - 1 + CAM_Z);
-    const cp = Math.cos(CAM_PITCH);
-    const sp = Math.sin(CAM_PITCH);
+    const w = worldOf(col, row, elev, rows, cols);
+    const basis = ensureCamBasis(rows, cols);
+    const dx = w.x - basis.pos.x;
+    const dy = w.y - basis.pos.y;
+    const dz = w.z - basis.pos.z;
     return {
-      cx: dx,
-      cy: dy * cp - dz * sp,
-      cz: dy * sp + dz * cp,
+      cx: dx * basis.right.x + dy * basis.right.y + dz * basis.right.z,
+      cy: dx * basis.up.x + dy * basis.up.y + dz * basis.up.z,
+      cz: dx * basis.forward.x + dy * basis.forward.y + dz * basis.forward.z,
     };
   }
 
   function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1, elev = 0) {
+    if (isTopView()) {
+      return {
+        x: (col + 0.5) * size,
+        y: (row + 0.5) * size - elev * size,
+        scale: 1,
+      };
+    }
     const p = camPoint(col, row, elev, rows, cols);
-    const depth = Math.max(0.45, -p.cz);
+    const depth = Math.max(0.45, p.cz);
     return {
       x: (p.cx / depth) * CAM_FOCAL * size,
       y: (-p.cy / depth) * CAM_FOCAL * size,
@@ -209,29 +272,46 @@ export function createRenderer(canvas) {
   function isoBoardBox(g, size) {
     const rows = g.rows || 1;
     const cols = g.cols || 1;
+    if (isTopView()) {
+      return { minX: 0, maxX: cols * size, minY: 0, maxY: rows * size, w: cols * size, h: rows * size };
+    }
     const pts = [];
     for (const col of [-0.5, cols - 0.5]) {
       for (const row of [-0.5, rows - 0.5]) {
         pts.push(isoRel(col, row, size, rows, cols));
+        pts.push(isoRel(col, row, size, rows, cols, 0.35));
       }
     }
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    const minX = Math.min(...xs) - size * 0.15;
-    const maxX = Math.max(...xs) + size * 0.15;
-    const minY = Math.min(...ys) - size * 1.5;
-    const maxY = Math.max(...ys) + size * 0.35;
+    const minX = Math.min(...xs) - size * 0.12;
+    const maxX = Math.max(...xs) + size * 0.12;
+    const minY = Math.min(...ys) - size * 0.2;
+    const maxY = Math.max(...ys) + size * 0.28;
     return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
   }
 
   function fitCellSize(g, viewW, viewH, insets = currentUiInsets()) {
     const availW = Math.max(80, viewW - insets.left - insets.right);
     const availH = Math.max(80, viewH - insets.top - insets.bottom);
+    if (isTopView()) return Math.min(availW / Math.max(1, g.cols), availH / Math.max(1, g.rows));
     const unit = isoBoardBox(g, 1);
     return Math.min(availW / Math.max(1, unit.w), availH / Math.max(1, unit.h));
   }
 
   function clampPan(g, viewW, viewH, size, ox, oy, insets = currentUiInsets()) {
+    if (isTopView()) {
+      const boardW = size * g.cols;
+      const boardH = size * g.rows;
+      const minOx = Math.min(insets.left, viewW - insets.right - boardW);
+      const maxOx = Math.max(insets.left, viewW - insets.right - boardW);
+      const minOy = Math.min(insets.top, viewH - insets.bottom - boardH);
+      const maxOy = Math.max(insets.top, viewH - insets.bottom - boardH);
+      return {
+        ox: Math.min(Math.max(minOx, maxOx), Math.max(Math.min(minOx, maxOx), ox)),
+        oy: Math.min(Math.max(minOy, maxOy), Math.max(Math.min(minOy, maxOy), oy)),
+      };
+    }
     const box = isoBoardBox(g, size);
     const minLeft = insets.left;
     const maxRight = viewW - insets.right;
@@ -272,22 +352,20 @@ export function createRenderer(canvas) {
     const box = isoBoardBox(g, size);
     const contentW = viewW - insets.left - insets.right;
     const contentH = viewH - insets.top - insets.bottom;
+    layout.rows = g.rows;
+    layout.cols = g.cols;
+    if (isTopView()) {
+      const boardW = size * g.cols;
+      const boardH = size * g.rows;
+      const ox0 = insets.left + (contentW - boardW) / 2 + panX;
+      const oy0 = insets.top + (contentH - boardH) / 2 + panY;
+      const clamped = clampPan(g, viewW, viewH, size, ox0, oy0, insets);
+      return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom, rows: g.rows, cols: g.cols };
+    }
+    // 半球カメラは常にステージ中心を見る。ずらしはズーム時の画面位置だけ。
     let ox0 = insets.left + (contentW - box.w) / 2 - box.minX + panX;
     let oy0 = insets.top + (contentH - box.h) / 2 - box.minY + panY;
-    if (followOn && userZoom > 1.05) {
-      const cur = g.players?.[g.currentPlayerIdx];
-      const node = cur && g.map.find((n) => n.id === cur.pos);
-      if (node) {
-        const rel = isoRel(node.col, node.row, size);
-        const cx = insets.left + contentW / 2;
-        const cy = insets.top + contentH / 2 + size * 0.15;
-        ox0 = cx - rel.x + panX * 0.15;
-        oy0 = cy - rel.y + panY * 0.15;
-      }
-    }
-    const clamped = followOn && userZoom > 1.05
-      ? { ox: ox0, oy: oy0 }
-      : clampPan(g, viewW, viewH, size, ox0, oy0, insets);
+    const clamped = clampPan(g, viewW, viewH, size, ox0, oy0, insets);
     return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom, rows: g.rows, cols: g.cols };
   }
 
@@ -320,6 +398,12 @@ export function createRenderer(canvas) {
     const grid = screenToGrid(ax, ay, before);
 
     userZoom = next;
+    if (isTopView() && userZoom <= 1.001) {
+      userZoom = 1;
+      panX = 0;
+      panY = 0;
+      return userZoom;
+    }
     const after = computeLayout(g, viewW, viewH);
     const rel = isoRel(grid.col, grid.row, after.size, after.rows, after.cols);
     panX += ax - (after.ox + rel.x);
@@ -329,20 +413,26 @@ export function createRenderer(canvas) {
 
   /** 画面座標を盤の格子座標へ戻す（ズームのマウス中心用） */
   function screenToGrid(sx, sy, lay) {
-    const px = (sx - lay.ox) / (CAM_FOCAL * lay.size);
-    const py = -((sy - lay.oy) / (CAM_FOCAL * lay.size));
-    // カメラ空間の視線をワールドへ戻し、地面 y=0 と交差させる
-    const cp = Math.cos(-CAM_PITCH);
-    const sp = Math.sin(-CAM_PITCH);
-    const dy = py * cp - (-1) * sp;
-    const dz = py * sp + (-1) * cp;
-    const dx = px;
+    if (isTopView()) {
+      return {
+        col: lay.size > 0 ? (sx - lay.ox) / lay.size - 0.5 : 0,
+        row: lay.size > 0 ? (sy - lay.oy) / lay.size - 0.5 : 0,
+      };
+    }
+    const basis = ensureCamBasis(lay.rows, lay.cols);
+    const nx = (sx - lay.ox) / (CAM_FOCAL * lay.size);
+    const ny = -((sy - lay.oy) / (CAM_FOCAL * lay.size));
+    const dx = basis.forward.x + basis.right.x * nx + basis.up.x * ny;
+    const dy = basis.forward.y + basis.right.y * nx + basis.up.y * ny;
+    const dz = basis.forward.z + basis.right.z * nx + basis.up.z * ny;
     if (Math.abs(dy) < 1e-5) return { col: 0, row: 0 };
-    const t = (0 - CAM_Y) / dy;
-    const x = dx * t;
-    const z = ((lay.rows || 1) - 1 + CAM_Z) + dz * t;
-    const mid = ((lay.cols || 1) - 1) / 2;
-    return { col: x + mid, row: z };
+    const t = (0 - basis.pos.y) / dy;
+    if (!(t > 0)) return { col: 0, row: 0 };
+    const x = basis.pos.x + dx * t;
+    const z = basis.pos.z + dz * t;
+    const midC = ((lay.cols || 1) - 1) / 2;
+    const midR = ((lay.rows || 1) - 1) / 2;
+    return { col: x + midC, row: z + midR };
   }
 
   function zoomBy(delta, anchorX, anchorY) {
@@ -366,11 +456,50 @@ export function createRenderer(canvas) {
   }
 
   function focusFollow() {
-    followOn = true;
-    userZoom = Math.max(userZoom, ZOOM_DEFAULT);
+    followOn = false;
+    userZoom = Math.max(userZoom, isTopView() ? 1 : ZOOM_DEFAULT);
     panX = 0;
     panY = 0;
     return userZoom;
+  }
+
+  function getViewMode() {
+    return viewMode;
+  }
+
+  function setViewMode(mode) {
+    const next = mode === 'top' ? 'top' : 'orbit';
+    if (next === viewMode) return viewMode;
+    viewMode = next;
+    panX = 0;
+    panY = 0;
+    followOn = false;
+    camBasis = null;
+    if (viewMode === 'top') {
+      userZoom = 1;
+    } else {
+      camYaw = 0;
+      camPitch = CAM_PITCH_DEFAULT;
+      userZoom = Math.max(userZoom, ZOOM_DEFAULT);
+    }
+    return viewMode;
+  }
+
+  function toggleViewMode() {
+    return setViewMode(viewMode === 'top' ? 'orbit' : 'top');
+  }
+
+  function orbitBy(dx, dy) {
+    if (isTopView()) return;
+    camYaw -= dx * ORBIT_YAW_SENS;
+    camPitch = Math.max(CAM_PITCH_MIN, Math.min(CAM_PITCH_MAX, camPitch + dy * ORBIT_PITCH_SENS));
+    camBasis = null;
+  }
+
+  function resetOrbit() {
+    camYaw = 0;
+    camPitch = CAM_PITCH_DEFAULT;
+    camBasis = null;
   }
 
   function isoPoint(col, row, hop, size, ox, oy) {
@@ -382,7 +511,7 @@ export function createRenderer(canvas) {
     const rows = layout.rows || 1;
     const cols = layout.cols || 1;
     const k = inset > 0 ? Math.max(0.7, 1 - inset / Math.max(8, size * 0.45)) : 1;
-    const half = 0.46 * k;
+    const half = (isTopView() ? 0.5 : 0.46) * k;
     const hopElev = hop * 0.35;
     const corner = (c, r) => {
       const p = isoRel(c, r, size, rows, cols, hopElev);
@@ -398,9 +527,32 @@ export function createRenderer(canvas) {
 
   function footPoint(col, row, hop, size, ox, oy) {
     const poly = tilePoly(col, row, hop, size, ox, oy, 0);
+    if (isTopView()) {
+      return {
+        x: (poly.tl.x + poly.tr.x + poly.br.x + poly.bl.x) / 4,
+        y: (poly.tl.y + poly.tr.y + poly.br.y + poly.bl.y) / 4 + size * 0.12,
+        scale: 1,
+      };
+    }
+    // カメラに近い辺の中央へ足元を置き、回転してもマスの手前に立つ
+    const edges = [
+      [poly.tl, poly.tr],
+      [poly.tr, poly.br],
+      [poly.br, poly.bl],
+      [poly.bl, poly.tl],
+    ];
+    let best = edges[2];
+    let bestY = -Infinity;
+    for (const edge of edges) {
+      const my = (edge[0].y + edge[1].y) / 2;
+      if (my > bestY) {
+        bestY = my;
+        best = edge;
+      }
+    }
     return {
-      x: (poly.bl.x + poly.br.x) / 2,
-      y: (poly.bl.y + poly.br.y) / 2 - size * 0.02,
+      x: (best[0].x + best[1].x) / 2,
+      y: bestY - size * 0.02,
       scale: perspScale(row, layout.rows || 1),
     };
   }
@@ -524,17 +676,10 @@ export function createRenderer(canvas) {
   }
 
   function panBy(dx, dy) {
-    if (userZoom <= 1.001) return;
+    if (!isTopView() || userZoom <= 1.001) return;
     panX += dx;
     panY += dy;
-    if (!lastGame) return;
-    const viewW = canvas.clientWidth;
-    const viewH = canvas.clientHeight;
-    const insets = currentUiInsets();
     followOn = false;
-    const lay = computeLayout(lastGame, viewW, viewH);
-    panX += dx;
-    panY += dy;
   }
 
   function getLayout() {
@@ -996,6 +1141,116 @@ export function createRenderer(canvas) {
     }
   }
 
+  function drawTileSides(col, row, hop, size, ox, oy) {
+    const rows = layout.rows || 1;
+    const cols = layout.cols || 1;
+    const basis = ensureCamBasis(rows, cols);
+    const half = 0.46;
+    const elev = hop * 0.35;
+    const corners = [
+      { c: col - half, r: row - half },
+      { c: col + half, r: row - half },
+      { c: col + half, r: row + half },
+      { c: col - half, r: row + half },
+    ];
+    const edges = [
+      { a: 0, b: 1, nx: 0, nz: -1 },
+      { a: 1, b: 2, nx: 1, nz: 0 },
+      { a: 2, b: 3, nx: 0, nz: 1 },
+      { a: 3, b: 0, nx: -1, nz: 0 },
+    ];
+    const drop = (c, r) => {
+      const p = isoRel(c, r, size, rows, cols, elev - TILE_DEPTH);
+      return { x: ox + p.x, y: oy + p.y };
+    };
+    const top = (c, r) => {
+      const p = isoRel(c, r, size, rows, cols, elev);
+      return { x: ox + p.x, y: oy + p.y };
+    };
+    for (const edge of edges) {
+      const a = corners[edge.a];
+      const b = corners[edge.b];
+      const mid = worldOf((a.c + b.c) / 2, (a.r + b.r) / 2, elev, rows, cols);
+      const toCamX = basis.pos.x - mid.x;
+      const toCamZ = basis.pos.z - mid.z;
+      if (toCamX * edge.nx + toCamZ * edge.nz <= 0.02) continue;
+      const t0 = top(a.c, a.r);
+      const t1 = top(b.c, b.r);
+      const b0 = drop(a.c, a.r);
+      const b1 = drop(b.c, b.r);
+      ctx.beginPath();
+      ctx.moveTo(t0.x, t0.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.lineTo(b1.x, b1.y);
+      ctx.lineTo(b0.x, b0.y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(8, 16, 20, 0.62)';
+      ctx.fill();
+    }
+  }
+
+  function tileBillboardLines(g, n) {
+    if (n.type === 'shop') {
+      const name = String(n.label || '店').slice(0, 6);
+      if (n.owner >= 0) {
+        const closed = !!(n.eventHoliday || g.players[n.owner]?.shopsClosed);
+        const toll = calcToll(g, n);
+        return [name, closed ? '店休' : `料${toll.toLocaleString()}`];
+      }
+      return [name, `${Number(n.price || 0).toLocaleString()}G`];
+    }
+    if (n.type === 'minigame') return [String(n.label || '遊').slice(0, 6)];
+    if (n.type === 'mark') return [SUIT_LABELS[n.mark] || n.label || '印'];
+    return [String(n.label || TYPE_ICON[n.type] || '').slice(0, 6)];
+  }
+
+  function drawTileBillboards(g) {
+    const { size, ox, oy } = layout;
+    const rows = layout.rows || 1;
+    const cols = layout.cols || 1;
+    const items = g.map.map((n) => {
+      const vg = visualGridPos(n);
+      const depth = camPoint(vg.col, vg.row, 0.55, rows, cols).cz;
+      return { n, vg, depth };
+    }).sort((a, b) => b.depth - a.depth);
+
+    for (const item of items) {
+      const { n, vg } = item;
+      const lines = tileBillboardLines(g, n).filter(Boolean);
+      if (!lines.length) continue;
+      // マス中心の少し上。キャラと同じく画面に正対する
+      const rel = isoRel(vg.col, vg.row, size, rows, cols, 1.02 + vg.hop * 0.35);
+      const x = ox + rel.x;
+      const y = oy + rel.y;
+      const scale = Math.max(0.7, Math.min(1.35, rel.scale || 1));
+      const fontPx = Math.max(8, Math.min(14, size * 0.15 * scale));
+      ctx.font = `800 ${fontPx}px "Zen Maru Gothic", sans-serif`;
+      const widths = lines.map((line) => ctx.measureText(line).width);
+      const tw = Math.max(...widths) + fontPx * 0.7;
+      const lineH = fontPx + 2;
+      const th = lineH * lines.length + 4;
+      const bx = x - tw / 2;
+      const by = y - th;
+      ctx.save();
+      ctx.fillStyle = 'rgba(12, 18, 22, 0.72)';
+      roundRect(ctx, bx, by, tw, th, 5);
+      ctx.fill();
+      ctx.strokeStyle = n.type === 'shop' && n.owner >= 0
+        ? (g.players[n.owner]?.color || 'rgba(255,255,255,0.35)')
+        : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      lines.forEach((line, i) => {
+        ctx.fillStyle = i === 0 ? '#fffef5' : (n.type === 'shop' && n.owner >= 0 ? '#ffc2b4' : 'rgba(255,255,255,0.92)');
+        ctx.font = `${i === 0 ? 800 : 700} ${i === 0 ? fontPx : Math.max(7, fontPx - 1)}px "Zen Maru Gothic", sans-serif`;
+        ctx.fillText(line, x, by + 3 + lineH * i + lineH / 2);
+      });
+      ctx.restore();
+    }
+  }
+
   function draw(g, opts = {}) {
     if (opts && Object.prototype.hasOwnProperty.call(opts, 'hideDiceResult')) {
       hideDiceResult = !!opts.hideDiceResult;
@@ -1097,15 +1352,23 @@ export function createRenderer(canvas) {
     }
     ctx.restore();
 
-    // マス（奥から手前へ）
-    const tiles = [...g.map].sort((a, b) => a.row - b.row || a.col - b.col);
+    // マス（カメラから遠い順）
+    const tiles = [...g.map].sort((a, b) => {
+      if (isTopView()) return a.row - b.row || a.col - b.col;
+      const va = visualGridPos(a);
+      const vb = visualGridPos(b);
+      const da = camPoint(va.col, va.row, 0, layout.rows, layout.cols).cz;
+      const db = camPoint(vb.col, vb.row, 0, layout.rows, layout.cols).cz;
+      return db - da;
+    });
     for (const n of tiles) {
       const vg = visualGridPos(n);
       const pt = isoPoint(vg.col, vg.row, vg.hop, size, ox, oy);
       activePoly = tilePoly(vg.col, vg.row, vg.hop, size, ox, oy, 0);
       const x = pt.x;
       const y = pt.y;
-      const tilePx = Math.max(14, Math.hypot(activePoly.tr.x - activePoly.tl.x, activePoly.tr.y - activePoly.tl.y));
+      const facePx = Math.hypot(activePoly.tr.x - activePoly.tl.x, activePoly.tr.y - activePoly.tl.y);
+      const tilePx = Math.max(14, facePx);
       const pad = size * 0.06;
       const r = size * 0.04;
       const sliding = !!anim.tileSlides[n.id];
@@ -1115,24 +1378,9 @@ export function createRenderer(canvas) {
         ctx.shadowBlur = size * 0.22;
       }
       diamondPath(x, y, size, pad);
-      // 手前の厚みで、マスの上に立っている感じを出す
-      if (activePoly) {
-        const rows = layout.rows || 1;
-        const cols = layout.cols || 1;
-        const drop = (c, r) => {
-          const p = isoRel(c, r, size, rows, cols, -TILE_DEPTH + vg.hop * 0.35);
-          return { x: ox + p.x, y: oy + p.y };
-        };
-        const fl = drop(vg.col - 0.46, vg.row + 0.46);
-        const fr = drop(vg.col + 0.46, vg.row + 0.46);
-        ctx.beginPath();
-        ctx.moveTo(activePoly.bl.x, activePoly.bl.y);
-        ctx.lineTo(activePoly.br.x, activePoly.br.y);
-        ctx.lineTo(fr.x, fr.y);
-        ctx.lineTo(fl.x, fl.y);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(8, 16, 20, 0.62)';
-        ctx.fill();
+      // カメラに向いている側面だけ厚みを出す
+      if (activePoly && !isTopView()) {
+        drawTileSides(vg.col, vg.row, vg.hop, size, ox, oy);
       }
       diamondPath(x, y, size, pad);
 
@@ -1304,15 +1552,29 @@ export function createRenderer(canvas) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
+      // 立体表示では名前と値段をビルボードへ回す。真上表示はマス上の文字を残す
+      if (!isTopView()) {
+        if (n.type === 'mark') {
+          ctx.font = `900 ${Math.max(12, tilePx * 0.42)}px "Fredoka", sans-serif`;
+          ctx.fillText(SUIT_LABELS[n.mark], x, y);
+        } else if (n.type !== 'shop') {
+          ctx.font = `800 ${Math.max(9, tilePx * 0.28)}px "Zen Maru Gothic", sans-serif`;
+          ctx.fillText(TYPE_ICON[n.type] || '', x, y);
+        }
+        if (sliding) ctx.restore();
+        continue;
+      }
+
       if (n.type === 'shop') {
         // 株購入中も店名・料／価格を通常表示（エリア番号に差し替えない）
         const labelAlpha = areaDim ? 0.35 : 1;
         ctx.save();
         ctx.globalAlpha = labelAlpha;
-        ctx.font = `700 ${Math.max(8, tilePx * 0.2)}px "Zen Maru Gothic", sans-serif`;
+        const namePx = Math.max(5, Math.min(facePx * 0.28, facePx * 0.86 / 3));
+        ctx.font = `700 ${namePx}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = '#fffef5';
           ctx.fillText(n.label.slice(0, 3), x, y - size * 0.06);
-        ctx.font = `800 ${Math.max(7, tilePx * 0.16)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(5, Math.min(facePx * 0.22, facePx * 0.82 / 4))}px "Zen Maru Gothic", sans-serif`;
         if (n.owner >= 0) {
           const closed = !!(n.eventHoliday || g.players[n.owner]?.shopsClosed);
           const toll = calcToll(g, n);
@@ -1324,12 +1586,12 @@ export function createRenderer(canvas) {
         }
         ctx.restore();
       } else if (n.type === 'mark') {
-        ctx.font = `900 ${Math.max(12, tilePx * 0.42)}px "Fredoka", sans-serif`;
+        ctx.font = `900 ${Math.max(8, Math.min(facePx * 0.46, facePx * 0.8))}px "Fredoka", sans-serif`;
         ctx.fillText(SUIT_LABELS[n.mark], x, y);
       } else if (n.type === 'minigame') {
-        ctx.font = `800 ${Math.max(8, tilePx * 0.22)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(7, Math.min(tilePx * 0.28, tilePx * 0.7))}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(MINIGAME_ICON[n.game] || TYPE_ICON.minigame, x, y - size * 0.06);
-        ctx.font = `700 ${Math.max(7, tilePx * 0.18)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `700 ${Math.max(5, Math.min(facePx * 0.24, facePx * 0.86 / 3))}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
         ctx.fillText((n.label || '遊').slice(0, 3), x, y + size * 0.1);
       } else if (n.type === 'holiday' || n.type === 'event' || n.type === 'scratch') {
@@ -1365,7 +1627,11 @@ export function createRenderer(canvas) {
     const drawOrder = g.players.filter((p) => !p.bankrupt).sort((a, b) => {
       const ac = a.id === g.currentPlayerIdx ? 1 : 0;
       const bc = b.id === g.currentPlayerIdx ? 1 : 0;
-      return ac - bc;
+      if (ac !== bc) return ac - bc;
+      if (isTopView()) return 0;
+      const pa = tokenAnchor(g, a.pos);
+      const pb = tokenAnchor(g, b.pos);
+      return (pa?.y || 0) - (pb?.y || 0);
     });
     for (const p of drawOrder) {
       const key = anim.warps[p.id]
@@ -1386,6 +1652,7 @@ export function createRenderer(canvas) {
       let sprH = ch.float
         ? standH * charScale
         : (acting ? (layout.size * 0.42) / headFrac : (layout.size / 3) * (0.48 / headFrac));
+      if (isTopView()) sprH *= 0.72;
       const lift = ch.float ? Math.max(layout.size * 0.06, standH * 0.38 - sprH * 0.12) : 0;
       const forward = acting ? layout.size * 0.06 : 0;
       const sharing = list.length > 1 && list.some((o) => o.id === g.currentPlayerIdx);
@@ -1476,6 +1743,9 @@ export function createRenderer(canvas) {
       ctx.font = `700 ${Math.max(8, Math.floor(layout.size * 0.16))}px sans-serif`;
       ctx.fillText(npc.label || '', pos.x, pos.y - layout.size * 0.06);
     }
+
+    // 名前と値段はキャラの手前に重ねず、マスの上の立て札として最後に描く
+    if (!isTopView()) drawTileBillboards(g);
 
     // ブランド表記はトップバーに集約（盤面マスと被らない）
   }
@@ -1603,6 +1873,11 @@ export function createRenderer(canvas) {
     zoomFit,
     zoomBy,
     panBy,
+    orbitBy,
+    resetOrbit,
+    getViewMode,
+    setViewMode,
+    toggleViewMode,
     getLayout,
     showSpeech,
     focusFollow,

@@ -3874,6 +3874,21 @@ function bindBoardZoomControls(canvas) {
     app.renderer?.zoomFit();
     syncZoomButtons();
   });
+  const syncViewButton = () => {
+    const btn = $('#btn-view-mode');
+    if (!btn) return;
+    const top = app.renderer?.getViewMode?.() === 'top';
+    btn.textContent = top ? '立体' : '真上';
+    btn.title = top ? '立体の半球カメラに戻す' : '真上からの全体表示に切り替える';
+    btn.setAttribute('aria-pressed', top ? 'true' : 'false');
+  };
+  $('#btn-view-mode')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    app.renderer?.toggleViewMode?.();
+    syncViewButton();
+    syncZoomButtons();
+  });
+  syncViewButton();
 
   canvas.addEventListener('wheel', (e) => {
     if (!app.renderer) return;
@@ -3940,7 +3955,8 @@ function bindBoardZoomControls(canvas) {
       x: e.clientX,
       y: e.clientY,
       moved: false,
-      canPan: (app.renderer.getZoom?.() || 1) > 1.001,
+      orbit: app.renderer.getViewMode?.() !== 'top',
+      canPan: app.renderer.getViewMode?.() === 'top' && (app.renderer.getZoom?.() || 1) > 1.001,
     };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   });
@@ -3950,6 +3966,14 @@ function bindBoardZoomControls(canvas) {
     const dx = e.clientX - pan.x;
     const dy = e.clientY - pan.y;
     if (!pan.moved && Math.hypot(dx, dy) < 6) return;
+    if (pan.orbit) {
+      pan.moved = true;
+      canvas.classList.add('is-panning');
+      app.renderer.orbitBy?.(dx, dy);
+      pan.x = e.clientX;
+      pan.y = e.clientY;
+      return;
+    }
     if (!pan.canPan) {
       pan.moved = true;
       return;
