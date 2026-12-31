@@ -4,6 +4,13 @@
  */
 export const PATCH_NOTES = [
   {
+    version: '1.11.1',
+    date: '2026-12-31',
+    items: [
+      'マスを台形にして奥行きを出し、他キャラを小さく表示。模様はマスに固定',
+    ],
+  },
+  {
     version: '1.11.0',
     date: '2026-12-31',
     items: [

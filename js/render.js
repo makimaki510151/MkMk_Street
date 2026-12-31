@@ -66,7 +66,11 @@ const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
-const ISO_TH = 0.52;
+const ISO_TH = 0.62;
+/** 奥（小さい row）ほど縮む。列は左右、行は手前へ。斜め45度ではない */
+const PERSP_FAR = 0.46;
+/** 1マスの奥辺を手前より細くして台形にする */
+const TILE_TAPER = 0.82;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -171,26 +175,37 @@ export function createRenderer(canvas) {
   }
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
-  function isoRel(col, row, size) {
+  function perspScale(row, rows) {
+    const n = Math.max(1, (rows || 1) - 1);
+    const t = Math.max(0, Math.min(1, row / n));
+    return PERSP_FAR + (1 - PERSP_FAR) * t;
+  }
+
+  function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1) {
+    const sc = perspScale(row, rows);
+    const mid = (cols - 1) / 2;
     return {
-      x: (col - row) * (size / 2),
-      y: (col + row) * (size * ISO_TH / 2),
+      x: (col - mid) * size * sc,
+      y: row * size * ISO_TH * (0.78 + 0.22 * sc),
+      scale: sc,
     };
   }
 
   function isoBoardBox(g, size) {
-    const corners = [
-      isoRel(0, 0, size),
-      isoRel(g.cols - 1, 0, size),
-      isoRel(0, g.rows - 1, size),
-      isoRel(g.cols - 1, g.rows - 1, size),
-    ];
-    const xs = corners.map((p) => p.x);
-    const ys = corners.map((p) => p.y);
-    const minX = Math.min(...xs) - size / 2;
-    const maxX = Math.max(...xs) + size / 2;
-    const minY = Math.min(...ys) - size * ISO_TH / 2 - size * 1.35;
-    const maxY = Math.max(...ys) + size * ISO_TH / 2 + size * 0.2;
+    const rows = g.rows || 1;
+    const cols = g.cols || 1;
+    const pts = [];
+    for (const col of [-0.5, cols - 0.5]) {
+      for (const row of [-0.5, rows - 0.5]) {
+        pts.push(isoRel(col, row, size, rows, cols));
+      }
+    }
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const minX = Math.min(...xs) - size * 0.15;
+    const maxX = Math.max(...xs) + size * 0.15;
+    const minY = Math.min(...ys) - size * 1.5;
+    const maxY = Math.max(...ys) + size * 0.35;
     return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
   }
 
@@ -258,7 +273,7 @@ export function createRenderer(canvas) {
     const clamped = followOn && userZoom > 1.05
       ? { ox: ox0, oy: oy0 }
       : clampPan(g, viewW, viewH, size, ox0, oy0, insets);
-    return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom };
+    return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom, rows: g.rows, cols: g.cols };
   }
 
   /** draw で更新。ズーム操作のアンカー計算に使う */
@@ -336,19 +351,134 @@ export function createRenderer(canvas) {
   }
 
   function isoPoint(col, row, hop, size, ox, oy) {
-    const rel = isoRel(col, row, size);
-    return { x: ox + rel.x, y: oy + rel.y - hop * size };
+    const rel = isoRel(col, row, size, layout.rows, layout.cols);
+    return { x: ox + rel.x, y: oy + rel.y - hop * size * (rel.scale || 1), scale: rel.scale || 1 };
   }
 
-  function diamondPath(cx, cy, size, inset = 0) {
-    const hw = size / 2 - inset;
-    const hh = size * ISO_TH / 2 - inset * ISO_TH;
+  function tilePoly(col, row, hop, size, ox, oy, inset = 0) {
+    const rows = layout.rows || 1;
+    const cols = layout.cols || 1;
+    const back = row - 0.46;
+    const front = row + 0.46;
+    const sb = perspScale(back, rows);
+    const sf = perspScale(front, rows);
+    const yb = isoRel(col, back, size, rows, cols).y;
+    const yf = isoRel(col, front, size, rows, cols).y;
+    const xb = isoRel(col, back, size, rows, cols).x;
+    const xf = isoRel(col, front, size, rows, cols).x;
+    const shrink = inset * 2;
+    const wb = Math.max(4, size * 0.9 * sb * TILE_TAPER - shrink);
+    const wf = Math.max(4, size * 0.9 * sf - shrink);
+    const hopPx = hop * size;
+    return {
+      tl: { x: ox + xb - wb / 2, y: oy + yb - hopPx },
+      tr: { x: ox + xb + wb / 2, y: oy + yb - hopPx },
+      br: { x: ox + xf + wf / 2, y: oy + yf - hopPx },
+      bl: { x: ox + xf - wf / 2, y: oy + yf - hopPx },
+    };
+  }
+
+  function uvPoint(poly, u, v) {
+    const tx = poly.tl.x + (poly.tr.x - poly.tl.x) * u;
+    const ty = poly.tl.y + (poly.tr.y - poly.tl.y) * u;
+    const bx = poly.bl.x + (poly.br.x - poly.bl.x) * u;
+    const by = poly.bl.y + (poly.br.y - poly.bl.y) * u;
+    return { x: tx + (bx - tx) * v, y: ty + (by - ty) * v };
+  }
+
+  let activePoly = null;
+
+  function diamondPath(_cx, _cy, _size, inset = 0) {
+    const poly = activePoly;
+    if (!poly) return;
+    const c = {
+      x: (poly.tl.x + poly.tr.x + poly.br.x + poly.bl.x) / 4,
+      y: (poly.tl.y + poly.tr.y + poly.br.y + poly.bl.y) / 4,
+    };
+    const k = inset > 0 ? Math.max(0.72, 1 - inset / Math.max(8, layout.size * 0.5)) : 1;
+    const pt = (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k });
+    const a = pt(poly.tl);
+    const b = pt(poly.tr);
+    const d = pt(poly.br);
+    const e = pt(poly.bl);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - hh);
-    ctx.lineTo(cx + hw, cy);
-    ctx.lineTo(cx, cy + hh);
-    ctx.lineTo(cx - hw, cy);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.lineTo(e.x, e.y);
     ctx.closePath();
+  }
+
+  function fillShopPatternOnTile(poly, meta) {
+    if (!meta || !poly) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(poly.tl.x, poly.tl.y);
+    ctx.lineTo(poly.tr.x, poly.tr.y);
+    ctx.lineTo(poly.br.x, poly.br.y);
+    ctx.lineTo(poly.bl.x, poly.bl.y);
+    ctx.closePath();
+    ctx.clip();
+    const ink = meta.patternInk || 'rgba(255,255,255,0.35)';
+    const pat = meta.pattern || 'check';
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.5;
+    const N = 5;
+    if (pat === 'check') {
+      for (let iy = 0; iy < N; iy++) {
+        for (let ix = 0; ix < N; ix++) {
+          if ((ix + iy) % 2) continue;
+          const p00 = uvPoint(poly, ix / N, iy / N);
+          const p10 = uvPoint(poly, (ix + 1) / N, iy / N);
+          const p11 = uvPoint(poly, (ix + 1) / N, (iy + 1) / N);
+          const p01 = uvPoint(poly, ix / N, (iy + 1) / N);
+          ctx.beginPath();
+          ctx.moveTo(p00.x, p00.y);
+          ctx.lineTo(p10.x, p10.y);
+          ctx.lineTo(p11.x, p11.y);
+          ctx.lineTo(p01.x, p01.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else if (pat === 'stripe') {
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= N; i++) {
+        const a = uvPoint(poly, i / N, 0);
+        const b = uvPoint(poly, Math.min(1, i / N + 0.18), 1);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    } else if (pat === 'dots') {
+      for (let iy = 0; iy < 4; iy++) {
+        for (let ix = 0; ix < 4; ix++) {
+          const p = uvPoint(poly, (ix + 0.5) / 4, (iy + 0.5) / 4);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else {
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i < 4; i++) {
+        const a = uvPoint(poly, i / 4, 0);
+        const b = uvPoint(poly, i / 4, 1);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        const c = uvPoint(poly, 0, i / 4);
+        const d = uvPoint(poly, 1, i / 4);
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(d.x, d.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   function spriteFor(charId) {
@@ -562,12 +692,12 @@ export function createRenderer(canvas) {
     for (const n of g.map) {
       if (!landSet.has(n.id)) continue;
       const vg = visualGridPos(n);
-      const pt = isoPoint(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy);
+      activePoly = tilePoly(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy, 0);
       ctx.save();
       ctx.globalAlpha = 0.7 + pulse * 0.25;
       ctx.strokeStyle = '#5ef0c8';
       ctx.lineWidth = Math.max(3, size * 0.08);
-      diamondPath(pt.x, pt.y, size, size * 0.06);
+      diamondPath(0, 0, size, size * 0.06);
       ctx.stroke();
       ctx.restore();
     }
@@ -613,11 +743,11 @@ export function createRenderer(canvas) {
       const n = g.map.find((x) => x.id === nid);
       if (n) {
         const vg = visualGridPos(n);
-        const pt = isoPoint(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy);
+        activePoly = tilePoly(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy, 0);
         ctx.globalAlpha = 0.35 + Math.sin(anim.pulse) * 0.15;
         ctx.strokeStyle = cur.color || '#ffe08a';
         ctx.lineWidth = 3;
-        diamondPath(pt.x, pt.y, size, size * 0.08);
+        diamondPath(0, 0, size, size * 0.08);
         ctx.stroke();
       }
 
@@ -934,10 +1064,11 @@ export function createRenderer(canvas) {
     ctx.restore();
 
     // マス（奥から手前へ）
-    const tiles = [...g.map].sort((a, b) => (a.col + a.row) - (b.col + b.row) || a.col - b.col);
+    const tiles = [...g.map].sort((a, b) => a.row - b.row || a.col - b.col);
     for (const n of tiles) {
       const vg = visualGridPos(n);
       const pt = isoPoint(vg.col, vg.row, vg.hop, size, ox, oy);
+      activePoly = tilePoly(vg.col, vg.row, vg.hop, size, ox, oy, 0);
       const x = pt.x;
       const y = pt.y;
       const pad = size * 0.06;
@@ -996,7 +1127,7 @@ export function createRenderer(canvas) {
 
       if (n.type === 'shop') {
         const meta = g.areas[n.area] || AREA_META[n.area];
-        fillShopPattern(ctx, x - size / 2, y - size * ISO_TH / 2, size, size * ISO_TH, r, meta);
+        fillShopPatternOnTile(activePoly, meta);
       }
 
       // 株購入中：対象外エリアを暗く
@@ -1187,7 +1318,12 @@ export function createRenderer(canvas) {
       if (!pos) continue;
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
-      const sprH = layout.size * (isCurrent ? 1.55 : 1.35);
+      const depth = isoPoint(
+        (g.map.find((n) => n.id === p.pos) || {}).col || 0,
+        (g.map.find((n) => n.id === p.pos) || {}).row || 0,
+        0, layout.size, 0, 0,
+      ).scale || 1;
+      const sprH = layout.size * (isCurrent ? 1.55 : 0.78) * depth;
       const img = spriteFor(p.characterId);
       // 足元の影（厚みなしの2D立ち絵）
       ctx.save();
@@ -1292,6 +1428,19 @@ export function createRenderer(canvas) {
     cancelAnimationFrame(raf);
   }
 
+  function pointInPoly(x, y, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x;
+      const yi = pts[i].y;
+      const xj = pts[j].x;
+      const yj = pts[j].y;
+      const hit = ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-6) + xi);
+      if (hit) inside = !inside;
+    }
+    return inside;
+  }
+
   function hitTest(g, clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const x = clientX - rect.left;
@@ -1299,15 +1448,19 @@ export function createRenderer(canvas) {
     const viewW = canvas.clientWidth;
     const viewH = canvas.clientHeight;
     const lay = computeLayout(g, viewW, viewH);
+    layout = lay;
     const { size, ox, oy } = lay;
     let best = null;
     let bestD = Infinity;
     for (const n of g.map) {
       const vg = visualGridPos(n);
-      const pt = isoPoint(vg.col, vg.row, vg.hop, size, ox, oy);
-      const dx = Math.abs(x - pt.x) / (size / 2);
-      const dy = Math.abs(y - pt.y) / (size * ISO_TH / 2);
-      if (dx + dy <= 1.05) {
+      const poly = tilePoly(vg.col, vg.row, vg.hop, size, ox, oy, 0);
+      const cx = (poly.tl.x + poly.tr.x + poly.br.x + poly.bl.x) / 4;
+      const cy = (poly.tl.y + poly.tr.y + poly.br.y + poly.bl.y) / 4;
+      const dx = Math.abs(x - cx);
+      const dy = Math.abs(y - cy);
+      const inside = pointInPoly(x, y, [poly.tl, poly.tr, poly.br, poly.bl]);
+      if (inside) {
         const d = dx + dy;
         if (d < bestD) {
           bestD = d;
