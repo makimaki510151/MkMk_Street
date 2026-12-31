@@ -1398,8 +1398,8 @@ button.pc-flag.peek-on {
 }
 .seat-editors-compact {
   display: grid;
-  gap: 0.2rem;
-  min-height: 8.6rem;
+  gap: 0.16rem;
+  min-height: 0;
   overflow: visible;
   flex: 0 0 auto;
 }
@@ -1456,6 +1456,30 @@ button.pc-flag.peek-on {
   width: 28px;
   height: 28px;
 }
+#setup-char-palette {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 0.22rem;
+}
+#setup-char-palette .char-chip {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.05rem;
+  padding: 0.14rem 0.08rem 0.12rem;
+  min-width: 0;
+}
+#setup-char-palette .char-chip img {
+  width: 36px;
+  height: 46px;
+}
+#setup-char-palette .char-chip span {
+  font-size: 0.62rem;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .seat-pick {
   display: inline-flex;
   align-items: center;
@@ -1469,13 +1493,17 @@ button.pc-flag.peek-on {
 .seat-pick img { width: 22px; height: 28px; object-fit: contain; }
 .seat-row.seat-picked,
 .lobby-player.picked { outline: 1px solid #ffe08a; border-radius: 8px; }
-.shared-pickers { margin-top: 0.35rem; }
+.shared-pickers {
+  margin-top: 0.2rem;
+  flex: 0 0 auto;
+}
+.setup-panel .row-actions { margin-top: auto; }
 .char-chip span { font-size: 0.72rem; }
 .char-chip.on { outline: 2px solid #ffe08a; }
 .char-chip:disabled { opacity: 0.35; cursor: not-allowed; }
 .seat-char-block { grid-column: 1 / -1; }
 .seat-editors-compact .seat-name {
-  padding: 0.28rem 0.4rem;
+  padding: 0.2rem 0.36rem;
   font-size: 0.78rem;
 }
 .seat-editors-compact .seat-color-block {
@@ -1590,6 +1618,10 @@ button.pc-flag.peek-on {
 .lobby-main .color-swatch-btn {
   width: 1.2rem;
   height: 1.2rem;
+}
+.lobby-main .color-picker-lg .color-swatch-btn {
+  width: 1.7rem;
+  height: 1.7rem;
 }
 #lobby-players {
   flex: 1 1 auto;
@@ -1723,7 +1755,11 @@ button.pc-flag.peek-on {
   }
   .map-preview-canvas,
   .map-preview-lobby .map-preview-canvas {
-    max-height: min(18vh, 120px);
+    max-height: min(14vh, 96px);
+  }
+  .setup-main {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .map-preview-blurb {
     -webkit-line-clamp: 2;
@@ -1735,10 +1771,13 @@ button.pc-flag.peek-on {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .seat-editors-compact {
-    overflow: hidden;
+    overflow: visible;
+  }
+  #setup-char-palette {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .seat-editors-compact .seat-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
   }
   .seat-editors-compact .seat-color-block {
     grid-column: 1 / -1;
