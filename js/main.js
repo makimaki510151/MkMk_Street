@@ -117,6 +117,8 @@ import {
   rollOrderDie,
   reclaimOrderRollPlayer,
   markOrderRollPlayerLeft,
+  snapshotOrderRollPlayers,
+  gamePlayersInOrder,
 } from './orderRoll.js';
 import { isLocalPlayer, isMyTurnSeat } from './turnOwner.js';
 import {
@@ -2454,13 +2456,7 @@ function syncGoalPressureBgm(g) {
 
 /** 順番決めダイスを開始（ホスト／ローカル） */
 function beginOrderRoll({ players, goal, cash, mapId, mode, cpuDifficulty, bankruptLimit }) {
-  const list = players.map((p, i) => ({
-    key: p.key || p.peerId || `p-${i}`,
-    peerId: p.peerId || null,
-    name: p.name,
-    color: p.color,
-    isCPU: !!p.isCPU,
-  }));
+  const list = snapshotOrderRollPlayers(players);
   clearOrderRollRevealTimers();
   app.orderRoll = {
     players: list,
@@ -2496,14 +2492,7 @@ function broadcastOrderRollSync() {
 function serializeOrderRoll() {
   const o = app.orderRoll;
   return {
-    players: (o.players || []).map((p) => ({
-      key: p.key,
-      peerId: p.peerId,
-      name: p.name,
-      color: p.color,
-      isCPU: !!p.isCPU,
-      disconnected: !!p.disconnected,
-    })),
+    players: snapshotOrderRollPlayers(o.players || []),
     rolls: o.rolls,
     pending: o.pending,
     round: o.round,
@@ -2907,14 +2896,7 @@ function confirmOrderRollStart() {
   const o = app.orderRoll;
   if (!o?.awaitingConfirm || !Array.isArray(o.finalOrder) || !o.finalOrder.length) return;
   if (!orderRollCanConfirm()) return;
-  const ordered = o.finalOrder.map((key) => o.players.find((p) => p.key === key)).filter(Boolean);
-  const players = ordered.map((p) => ({
-    peerId: p.peerId,
-    name: p.name,
-    color: p.color,
-    characterId: p.characterId,
-    isCPU: !!p.isCPU,
-  }));
+  const players = gamePlayersInOrder(o.players, o.finalOrder);
   const goal = o.goal;
   const cash = o.cash ?? DEFAULT_CASH;
   const mapId = o.mapId;

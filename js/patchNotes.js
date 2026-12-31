@@ -4,6 +4,13 @@
  */
 export const PATCH_NOTES = [
   {
+    version: '1.11.10',
+    date: '2026-12-31',
+    items: [
+      '順番決めのあとでも、選んだキャラがそのまま残るようにした',
+    ],
+  },
+  {
     version: '1.11.9',
     date: '2026-12-31',
     items: [
