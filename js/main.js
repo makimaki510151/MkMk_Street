@@ -45,6 +45,10 @@ import {
   normalizeLobbyColors,
   CHARACTERS,
   characterLine,
+  characterLinesFor,
+  defaultCharacterLines,
+  setCharacterLineOverrides,
+  LINE_ACTIONS,
   normalizeCharacterId,
   normalizeLobbyCharacters,
   getCpuPersonality,
@@ -251,9 +255,116 @@ const EVENT_VISUALS = {
   info: { glyph: 'i', chips: [] },
 };
 
+const CHAR_LINES_KEY = 'mkmk_char_lines';
 const PLAYER_NAME_KEY = 'mkmk_player_name';
 const LOCAL_SEAT_NAMES_KEY = 'mkmk_local_seat_names';
 const DEFAULT_SEAT_NAMES = ['あか', 'あお', 'きいろ', 'みどり'];
+
+function loadCharLineStore() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CHAR_LINES_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveCharLineStore(data) {
+  const clean = {};
+  for (const ch of CHARACTERS) {
+    const src = data?.[ch.id];
+    if (!src || typeof src !== 'object') continue;
+    const next = {};
+    for (const act of LINE_ACTIONS) {
+      const list = Array.isArray(src[act.id])
+        ? src[act.id].map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8)
+        : [];
+      const defaults = defaultCharacterLines(ch.id, act.id);
+      if (!list.length) continue;
+      if (list.length === 1 && list[0] === defaults[0]) continue;
+      next[act.id] = list;
+    }
+    if (Object.keys(next).length) clean[ch.id] = next;
+  }
+  try { localStorage.setItem(CHAR_LINES_KEY, JSON.stringify(clean)); } catch (_) { /* ignore */ }
+  setCharacterLineOverrides(clean);
+  return clean;
+}
+
+function renderCharLinesScreen() {
+  const picker = $('#char-lines-picker');
+  const editor = $('#char-lines-editor');
+  if (!picker || !editor) return;
+  if (!app.charLinesPick || !CHARACTERS.some((c) => c.id === app.charLinesPick)) {
+    app.charLinesPick = CHARACTERS[0].id;
+  }
+  const pick = app.charLinesPick;
+  picker.innerHTML = CHARACTERS.map((c) => `
+    <button type="button" class="char-chip${c.id === pick ? ' on' : ''}" data-char="${c.id}" title="${c.name}">
+      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+    </button>
+  `).join('');
+  picker.querySelectorAll('.char-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.charLinesPick = btn.dataset.char;
+      renderCharLinesScreen();
+    });
+  });
+  const store = loadCharLineStore();
+  editor.innerHTML = LINE_ACTIONS.map((act) => {
+    const lines = characterLinesFor(pick, act.id);
+    const rows = lines.map((line, i) => `
+      <div class="char-line-row">
+        <input maxlength="24" value="${escapeHtml(line)}" data-act="${act.id}" data-i="${i}" />
+        <button type="button" class="btn tiny" data-del="${act.id}" data-i="${i}" ${lines.length <= 1 ? 'disabled' : ''}>削除</button>
+      </div>
+    `).join('');
+    return `<div class="char-line-block">
+      <strong>${act.label}</strong>
+      ${rows}
+      <button type="button" class="btn tiny" data-add="${act.id}" ${lines.length >= 8 ? 'disabled' : ''}>セリフを追加</button>
+    </div>`;
+  }).join('');
+
+  const commit = () => {
+    const next = { ...(store[pick] || {}) };
+    for (const act of LINE_ACTIONS) {
+      const inputs = [...editor.querySelectorAll(`input[data-act="${act.id}"]`)];
+      next[act.id] = inputs.map((el) => el.value);
+    }
+    saveCharLineStore({ ...store, [pick]: next });
+  };
+  editor.querySelectorAll('input').forEach((input) => {
+    input.addEventListener('change', commit);
+  });
+  editor.querySelectorAll('[data-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      commit();
+      const all = loadCharLineStore();
+      const act = btn.dataset.add;
+      const lines = characterLinesFor(pick, act);
+      if (lines.length >= 8) return;
+      all[pick] = { ...(all[pick] || {}), [act]: [...lines, ''] };
+      // 空行は保存前に落ちるので、画面だけ足す
+      saveCharLineStore(all);
+      const kept = { ...loadCharLineStore() };
+      kept[pick] = { ...(kept[pick] || {}), [act]: [...characterLinesFor(pick, act), '新しいセリフ'] };
+      saveCharLineStore(kept);
+      renderCharLinesScreen();
+    });
+  });
+  editor.querySelectorAll('[data-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.del;
+      const i = Number(btn.dataset.i);
+      const lines = characterLinesFor(pick, act).filter((_, idx) => idx !== i);
+      const all = loadCharLineStore();
+      all[pick] = { ...(all[pick] || {}), [act]: lines };
+      saveCharLineStore(all);
+      renderCharLinesScreen();
+    });
+  });
+}
 
 function loadSavedPlayerName() {
   try {
@@ -900,6 +1011,9 @@ function showHostReconnectPrompt() {
 
 /** ホストのロビー：部屋作成／解体ボタンの表示を同期 */
 function syncLobbyRoomControls({ roomOpen }) {
+  const charField = $('#lobby-char-field');
+  if (charField) charField.hidden = !roomOpen;
+  if (roomOpen) refreshLobbyCharPicker();
   const connect = $('#btn-lobby-connect');
   const dismantle = $('#btn-lobby-dismantle');
   const reconnect = $('#btn-lobby-reconnect');
@@ -1087,6 +1201,19 @@ function bindTitle() {
   };
   $('#btn-howto').onclick = () => { audio.sfx.click(); showScreen('screen-howto'); };
   $('#btn-howto-back').onclick = () => showScreen('screen-title');
+  $('#btn-char-lines').onclick = () => {
+    audio.sfx.click();
+    renderCharLinesScreen();
+    showScreen('screen-char-lines');
+  };
+  $('#btn-char-lines-back').onclick = () => showScreen('screen-title');
+  $('#btn-char-lines-reset').onclick = () => {
+    const id = app.charLinesPick || CHARACTERS[0].id;
+    const all = loadCharLineStore();
+    delete all[id];
+    saveCharLineStore(all);
+    renderCharLinesScreen();
+  };
   $('#btn-patch-notes').onclick = () => {
     audio.sfx.click();
     renderPatchNotes();
@@ -10303,6 +10430,7 @@ function escapeHtml(s) {
   }
   const ver = $('#app-version-label');
   if (ver) ver.textContent = `v${APP_VERSION}`;
+  setCharacterLineOverrides(loadCharLineStore());
 }
 bindVolumeUI();
 bindSideChrome();

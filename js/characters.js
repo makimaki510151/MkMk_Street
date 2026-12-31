@@ -198,6 +198,101 @@ export const CHARACTERS = [
       default: 'ふわり',
     },
   },
+  {
+    id: 'akari',
+    name: 'アカリ',
+    sprite: './assets/chars/akari.png',
+    headFrac: 0.50,
+    lines: {
+      turn: 'アカリの番だよ！',
+      roll: 'えいっ、出ろっ！',
+      buy: 'このお店、もらうね！',
+      skip: '今回はやめておくね',
+      toll: 'いたっ、払うよ',
+      bank: '銀行さん、こんにちは！',
+      event: 'なになに？',
+      fork: 'こっちに行くよ！',
+      win: 'やったー！勝ったよ！',
+      bankrupt: 'もうだめ…',
+      default: 'がんばるよ！',
+    },
+  },
+  {
+    id: 'lira',
+    name: 'リラ',
+    sprite: './assets/chars/lira.png',
+    headFrac: 0.48,
+    lines: {
+      turn: 'リラの番だよ♪',
+      roll: 'いい音、出ろ♪',
+      buy: 'このお店、歌にするね',
+      skip: '今回は見送るね',
+      toll: 'わぁ、払うね',
+      bank: '銀行さん、こんにちは',
+      event: 'なになに？',
+      fork: 'こっちの道♪',
+      win: '大成功の歌だよ！',
+      bankrupt: '音が止んじゃった…',
+      default: '歌ってるよ',
+    },
+  },
+  {
+    id: 'sena',
+    name: 'セナ',
+    sprite: './assets/chars/sena.png',
+    headFrac: 0.46,
+    lines: {
+      turn: 'セナの番です',
+      roll: '導きがありますように',
+      buy: 'このお店、預かります',
+      skip: '今回は見送ります',
+      toll: 'お支払いします',
+      bank: '銀行へ参ります',
+      event: '何事でしょう',
+      fork: 'こちらの道へ',
+      win: '加護に感謝します',
+      bankrupt: '力が尽きました…',
+      default: '見守っています',
+    },
+  },
+  {
+    id: 'kuru',
+    name: 'クル',
+    sprite: './assets/chars/kuru.png',
+    headFrac: 0.47,
+    lines: {
+      turn: 'クルの番だよ！',
+      roll: 'からくり、回れ！',
+      buy: 'このお店、組み上げるね',
+      skip: '今回は見送るね',
+      toll: 'わぁ、払うね',
+      bank: '銀行で点検するね',
+      event: 'なになに？',
+      fork: 'こっちの道！',
+      win: '設計どおり、勝ち！',
+      bankrupt: '部品が尽きた…',
+      default: '調整中だよ',
+    },
+  },
+  {
+    id: 'iwa',
+    name: 'イワ',
+    sprite: './assets/chars/iwa.png',
+    headFrac: 0.30,
+    lines: {
+      turn: 'イワの番だ',
+      roll: '出ろ',
+      buy: 'ここを取る',
+      skip: '見送る',
+      toll: '払う',
+      bank: '銀行だ',
+      event: 'なんだ',
+      fork: 'こちら',
+      win: '勝った',
+      bankrupt: '崩れた…',
+      default: '動く',
+    },
+  },
 ];
 
 const BY_ID = Object.fromEntries(CHARACTERS.map((c) => [c.id, c]));
@@ -206,10 +301,48 @@ export function getCharacter(id) {
   return BY_ID[id] || CHARACTERS[0];
 }
 
+/** セリフ設定画面で扱う条件。label は画面用 */
+export const LINE_ACTIONS = [
+  { id: 'turn', label: '自分の番になったとき' },
+  { id: 'roll', label: 'サイコロを振るとき' },
+  { id: 'buy', label: 'お店を買うとき' },
+  { id: 'skip', label: '購入を見送るとき' },
+  { id: 'toll', label: '買い物料を払うとき' },
+  { id: 'bank', label: '銀行に止まったとき' },
+  { id: 'event', label: 'イベントが起きたとき' },
+  { id: 'fork', label: '分かれ道を選ぶとき' },
+  { id: 'win', label: '勝ったとき' },
+  { id: 'bankrupt', label: '破産したとき' },
+  { id: 'default', label: 'そのほかのとき' },
+];
+
+/** @type {Record<string, Record<string, string[]>>} */
+let lineOverrides = {};
+
+export function setCharacterLineOverrides(data) {
+  lineOverrides = data && typeof data === 'object' ? data : {};
+}
+
+export function defaultCharacterLines(charId, action) {
+  const ch = getCharacter(charId);
+  const line = ch.lines[action] || ch.lines.default || '……';
+  return [String(line)];
+}
+
+export function characterLinesFor(charId, action) {
+  const custom = lineOverrides?.[charId]?.[action];
+  if (Array.isArray(custom)) {
+    const cleaned = custom.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8);
+    if (cleaned.length) return cleaned;
+  }
+  return defaultCharacterLines(charId, action);
+}
+
 export function characterLine(charId, action, custom) {
   if (custom) return String(custom);
-  const ch = getCharacter(charId);
-  return ch.lines[action] || ch.lines.default || '……';
+  const list = characterLinesFor(charId, action);
+  if (!list.length) return '……';
+  return list[Math.floor(Math.random() * list.length)];
 }
 
 /**

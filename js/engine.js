@@ -35,6 +35,10 @@ export {
   CHARACTERS,
   getCharacter,
   characterLine,
+  characterLinesFor,
+  defaultCharacterLines,
+  setCharacterLineOverrides,
+  LINE_ACTIONS,
   normalizeCharacterId,
   normalizeLobbyCharacters,
 } from './characters.js';

@@ -22,9 +22,24 @@
       <button class="btn large" id="btn-join">部屋に入る</button>
       <button class="btn large" id="btn-local">ローカル / CPU</button>
       <button class="btn ghost" id="btn-howto">遊び方</button>
+      <button class="btn ghost" id="btn-char-lines">キャラのセリフ</button>
       <button class="btn ghost" id="btn-scratch-dex" title="スクラッチで目撃したイベント図鑑">スクラッチ図鑑</button>
       <button class="btn ghost" id="btn-patch-notes" title="最近の更新内容">パッチノート</button>
       <button class="btn ghost" id="btn-results-archive" title="保存した試合結果JSONを表示">試合結果</button>
+    </div>
+  </section>
+
+  <!-- CHAR LINES -->
+  <section id="screen-char-lines" class="screen">
+    <div class="panel howto char-lines-panel">
+      <h2>キャラのセリフ</h2>
+      <p class="howto-lead">キャラを選び、どんなときに何を言うかを設定します。1つの条件に複数入れると、その中からランダムに話します。</p>
+      <div id="char-lines-picker" class="char-picker char-picker-lg" role="listbox" aria-label="セリフを設定するキャラ"></div>
+      <div id="char-lines-editor" class="char-lines-editor"></div>
+      <div class="row-actions">
+        <button class="btn" id="btn-char-lines-reset">このキャラを初期値に戻す</button>
+        <button class="btn primary" id="btn-char-lines-back">戻る</button>
+      </div>
     </div>
   </section>
 
@@ -271,7 +286,7 @@
             <span class="field-label">プレイヤー色（選んだ人に割り当て）</span>
             <div id="lobby-color-picker" class="color-picker color-picker-lg" role="listbox" aria-label="プレイヤー色"></div>
           </div>
-          <div class="field">
+          <div class="field" id="lobby-char-field" hidden>
             <span class="field-label">キャラクター（選んだ人に割り当て）</span>
             <div id="lobby-char-picker" class="char-picker char-picker-lg" role="listbox" aria-label="キャラクター"></div>
           </div>
