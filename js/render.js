@@ -2,6 +2,7 @@
 
 import { AREA_META, SUIT_LABELS, getAreaCode } from './board.js';
 import { getCharacter } from './characters.js';
+import { speechFontPx, wrapSpeechLines, speechBubbleSize } from './speechBubble.js';
 import {
   calcToll,
   getRemainingInvest,
@@ -461,9 +462,50 @@ export function createRenderer(canvas) {
     return spriteCache[ch.id];
   }
 
-  function showSpeech(playerId, text, ms = 2400) {
+  function showSpeech(playerId, text, ms = 3200) {
     if (playerId == null || !text) return;
     speeches[playerId] = { text: String(text), until: performance.now() + ms };
+  }
+
+  function diceOverlayOpen() {
+    const overlay = document.getElementById('dice-overlay');
+    return !!(overlay && !overlay.hidden);
+  }
+
+  function drawSpeechBubble(p, pos, sprH, viewW, viewH) {
+    const sp = speeches[p.id];
+    if (!sp) return;
+    const now = performance.now();
+    // サイコロ演出中は残り時間を止め、閉じたあとも読めるようにする
+    if (diceOverlayOpen()) sp.until = Math.max(sp.until, now + 2200);
+    if (sp.until <= now) {
+      delete speeches[p.id];
+      return;
+    }
+    const fontPx = speechFontPx(layout.size);
+    ctx.font = `700 ${fontPx}px "Zen Kaku Gothic New", sans-serif`;
+    const maxTextW = Math.max(72, Math.min(viewW * 0.42, layout.size * 3.2));
+    const measure = (s) => ctx.measureText(s).width;
+    const lines = wrapSpeechLines(sp.text, measure, maxTextW, 3);
+    const box = speechBubbleSize(lines, fontPx, measure);
+    let bx = pos.x - box.width / 2;
+    let by = pos.y - sprH - box.height - 6;
+    if (by < 4) by = pos.y + 8;
+    bx = Math.max(4, Math.min(viewW - box.width - 4, bx));
+    by = Math.max(4, Math.min(viewH - box.height - 4, by));
+    ctx.fillStyle = 'rgba(255,252,240,0.96)';
+    roundRect(ctx, bx, by, box.width, box.height, Math.min(10, box.height / 2));
+    ctx.fill();
+    ctx.strokeStyle = p.color || '#333';
+    ctx.lineWidth = Math.max(1.5, fontPx * 0.08);
+    ctx.stroke();
+    ctx.fillStyle = '#2a2118';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    lines.forEach((line, i) => {
+      const ty = by + box.padY + box.lineH * i + box.lineH / 2;
+      ctx.fillText(line, bx + box.width / 2, ty);
+    });
   }
 
   function panBy(dx, dy) {
@@ -1290,6 +1332,7 @@ export function createRenderer(canvas) {
       const bc = b.id === g.currentPlayerIdx ? 1 : 0;
       return ac - bc;
     });
+    const speechAnchors = [];
     for (const p of drawOrder) {
       const key = anim.warps[p.id]
         ? anim.warps[p.id].fromId
@@ -1381,26 +1424,7 @@ export function createRenderer(canvas) {
         const ry = Math.sin(facing) * layout.size * (acting ? 0.08 : 0.04);
         drawFacingChevron(pos.x + rx, pos.y - layout.size * 0.06 + ry, rad, facing, p.color, emph, scale);
       }
-      const sp = speeches[p.id];
-      if (sp && sp.until > performance.now()) {
-        const label = sp.text.slice(0, 18);
-        ctx.font = `700 ${Math.max(11, layout.size * 0.2)}px "Zen Maru Gothic", sans-serif`;
-        const tw = ctx.measureText(label).width + 14;
-        const bx = pos.x - tw / 2;
-        const by = pos.y + forward - lift - sprH - 18;
-        ctx.fillStyle = 'rgba(255,252,240,0.94)';
-        roundRect(ctx, bx, by, tw, 22, 8);
-        ctx.fill();
-        ctx.strokeStyle = p.color || '#333';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = '#2a2118';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, pos.x, by + 11);
-      } else if (sp) {
-        delete speeches[p.id];
-      }
+      speechAnchors.push({ p, x: pos.x, y: pos.y, sprH });
     }
 
     // イベントNPC（妖精・大商人・貧乏神）— プレイヤー同様に moves/holds で補間
@@ -1424,6 +1448,19 @@ export function createRenderer(canvas) {
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.font = `700 ${Math.max(8, Math.floor(layout.size * 0.16))}px sans-serif`;
       ctx.fillText(npc.label || '', pos.x, pos.y - layout.size * 0.06);
+    }
+
+    // 破産したコマは描かないが、破産セリフは足元に出す
+    for (const p of g.players) {
+      if (!p.bankrupt || !speeches[p.id]) continue;
+      const pos = tokenDrawPos(g, p, 0, 1);
+      if (!pos) continue;
+      speechAnchors.push({ p, x: pos.x, y: pos.y, sprH: layout.size * 0.28 });
+    }
+
+    // 吹き出しはコマとNPCより手前。拡大しても文字が枠に収まる
+    for (const anchor of speechAnchors) {
+      drawSpeechBubble(anchor.p, { x: anchor.x, y: anchor.y }, anchor.sprH, viewW, viewH);
     }
 
     // ブランド表記はトップバーに集約（盤面マスと被らない）

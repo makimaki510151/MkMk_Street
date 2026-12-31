@@ -61,6 +61,41 @@ export function evaluateOrderRolls(players, rollMap) {
   return { done: true, order };
 }
 
+/**
+ * 順番決めに持ち込む席。並び替えてもキャラは選んだまま残す。
+ * @param {object[]} players
+ */
+export function snapshotOrderRollPlayers(players = []) {
+  return (players || []).map((p, i) => ({
+    key: p.key || p.peerId || `p-${i}`,
+    peerId: p.peerId || null,
+    name: p.name,
+    color: p.color,
+    characterId: p.characterId,
+    isCPU: !!p.isCPU,
+    disconnected: !!p.disconnected,
+  }));
+}
+
+/**
+ * 確定した手番順で、ゲーム開始用の席を並べる。
+ * @param {object[]} players
+ * @param {string[]} finalOrder
+ */
+export function gamePlayersInOrder(players = [], finalOrder = []) {
+  const byKey = new Map((players || []).map((p) => [p.key, p]));
+  return (finalOrder || [])
+    .map((key) => byKey.get(key))
+    .filter(Boolean)
+    .map((p) => ({
+      peerId: p.peerId,
+      name: p.name,
+      color: p.color,
+      characterId: p.characterId,
+      isCPU: !!p.isCPU,
+    }));
+}
+
 /** 1〜100 の出目 */
 export function rollOrderDie(rng = Math.random) {
   const n = typeof rng === 'function' ? rng() : Math.random();
