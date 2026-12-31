@@ -1,6 +1,7 @@
 /** MkMk Street — ボード描画 */
 
 import { AREA_META, SUIT_LABELS, getAreaCode } from './board.js';
+import { getCharacter } from './characters.js';
 import {
   calcToll,
   getRemainingInvest,
@@ -64,7 +65,10 @@ const MINIGAME_ICON = {
 const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
-const ZOOM_MAX_DESKTOP = 2.5;
+const ZOOM_MAX_DESKTOP = 3.4;
+const ISO_TH = 0.52;
+/** 既定は周囲アップ（全体フィットより大きい） */
+const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
 const ZOOM_MAX_MOBILE = ZOOM_MAX_DESKTOP * 2;
 const ZOOM_STEP = 0.15;
@@ -109,10 +113,15 @@ export function createRenderer(canvas) {
   let shopPickIds = null;
   /** 出目ネタバレ防止中は着地候補を出さない */
   let hideDiceResult = false;
-  /** 1 = 全体フィット。拡大時は pan で移動 */
-  let userZoom = 1;
+  /** 全体フィット相当が 1。既定は周囲アップ */
+  let userZoom = ZOOM_DEFAULT;
   let panX = 0;
   let panY = 0;
+  let followOn = true;
+  /** @type {Record<number, HTMLImageElement>} */
+  const spriteCache = {};
+  /** @type {Record<number, {text:string, until:number}>} */
+  const speeches = {};
   /** フィード開閉で left inset が変わったときの再フィット用 */
   let lastInsetLeft = UI_INSETS_BASE.left;
 
@@ -162,28 +171,60 @@ export function createRenderer(canvas) {
   }
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
+  function isoRel(col, row, size) {
+    return {
+      x: (col - row) * (size / 2),
+      y: (col + row) * (size * ISO_TH / 2),
+    };
+  }
+
+  function isoBoardBox(g, size) {
+    const corners = [
+      isoRel(0, 0, size),
+      isoRel(g.cols - 1, 0, size),
+      isoRel(0, g.rows - 1, size),
+      isoRel(g.cols - 1, g.rows - 1, size),
+    ];
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    const minX = Math.min(...xs) - size / 2;
+    const maxX = Math.max(...xs) + size / 2;
+    const minY = Math.min(...ys) - size * ISO_TH / 2 - size * 1.35;
+    const maxY = Math.max(...ys) + size * ISO_TH / 2 + size * 0.2;
+    return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
+  }
+
   function fitCellSize(g, viewW, viewH, insets = currentUiInsets()) {
     const availW = Math.max(80, viewW - insets.left - insets.right);
     const availH = Math.max(80, viewH - insets.top - insets.bottom);
-    return Math.min(availW / g.cols, availH / g.rows);
+    const unit = isoBoardBox(g, 1);
+    return Math.min(availW / Math.max(1, unit.w), availH / Math.max(1, unit.h));
   }
 
   function clampPan(g, viewW, viewH, size, ox, oy, insets = currentUiInsets()) {
-    const boardW = size * g.cols;
-    const boardH = size * g.rows;
-    const minOx = Math.min(insets.left, viewW - insets.right - boardW);
-    const maxOx = Math.max(insets.left, viewW - insets.right - boardW);
-    const minOy = Math.min(insets.top, viewH - insets.bottom - boardH);
-    const maxOy = Math.max(insets.top, viewH - insets.bottom - boardH);
-    // 盤が余白内より小さいときは中央付近に留める／大きいときは端が見切れすぎないよう制限
-    const loX = Math.min(minOx, maxOx);
-    const hiX = Math.max(minOx, maxOx);
-    const loY = Math.min(minOy, maxOy);
-    const hiY = Math.max(minOy, maxOy);
-    return {
-      ox: Math.min(hiX, Math.max(loX, ox)),
-      oy: Math.min(hiY, Math.max(loY, oy)),
-    };
+    const box = isoBoardBox(g, size);
+    const minLeft = insets.left;
+    const maxRight = viewW - insets.right;
+    const minTop = insets.top;
+    const maxBot = viewH - insets.bottom;
+    // ox,oy はタイル(0,0)中心。盤の左端 = ox+minX
+    const boardLeft = ox + box.minX;
+    const boardTop = oy + box.minY;
+    let dx = 0;
+    let dy = 0;
+    if (box.w <= maxRight - minLeft) {
+      dx = (minLeft + maxRight) / 2 - (boardLeft + box.w / 2);
+    } else {
+      if (boardLeft > minLeft) dx = minLeft - boardLeft;
+      if (boardLeft + box.w + dx < maxRight) dx = maxRight - (boardLeft + box.w);
+    }
+    if (box.h <= maxBot - minTop) {
+      dy = (minTop + maxBot) / 2 - (boardTop + box.h / 2);
+    } else {
+      if (boardTop > minTop) dy = minTop - boardTop;
+      if (boardTop + box.h + dy < maxBot) dy = maxBot - (boardTop + box.h);
+    }
+    return { ox: ox + dx, oy: oy + dy };
   }
 
   function computeLayout(g, viewW, viewH) {
@@ -191,7 +232,6 @@ export function createRenderer(canvas) {
     const insets = currentUiInsets();
     if (insets.left !== lastInsetLeft) {
       lastInsetLeft = insets.left;
-      // フィード開閉で使える幅が変わったらフィット位置へ寄せ直す
       if (userZoom <= 1.001) {
         panX = 0;
         panY = 0;
@@ -199,13 +239,25 @@ export function createRenderer(canvas) {
     }
     const fit = fitCellSize(g, viewW, viewH, insets);
     const size = fit * userZoom;
-    const boardW = size * g.cols;
-    const boardH = size * g.rows;
+    const box = isoBoardBox(g, size);
     const contentW = viewW - insets.left - insets.right;
     const contentH = viewH - insets.top - insets.bottom;
-    const ox0 = insets.left + (contentW - boardW) / 2 + panX;
-    const oy0 = insets.top + (contentH - boardH) / 2 + panY;
-    const clamped = clampPan(g, viewW, viewH, size, ox0, oy0, insets);
+    let ox0 = insets.left + (contentW - box.w) / 2 - box.minX + panX;
+    let oy0 = insets.top + (contentH - box.h) / 2 - box.minY + panY;
+    if (followOn && userZoom > 1.05) {
+      const cur = g.players?.[g.currentPlayerIdx];
+      const node = cur && g.map.find((n) => n.id === cur.pos);
+      if (node) {
+        const rel = isoRel(node.col, node.row, size);
+        const cx = insets.left + contentW / 2;
+        const cy = insets.top + contentH / 2 + size * 0.15;
+        ox0 = cx - rel.x + panX * 0.15;
+        oy0 = cy - rel.y + panY * 0.15;
+      }
+    }
+    const clamped = followOn && userZoom > 1.05
+      ? { ox: ox0, oy: oy0 }
+      : clampPan(g, viewW, viewH, size, ox0, oy0, insets);
     return { size, ox: clamped.ox, oy: clamped.oy, fit, zoom: userZoom };
   }
 
@@ -233,28 +285,25 @@ export function createRenderer(canvas) {
       return userZoom;
     }
 
+    followOn = false;
     const before = computeLayout(g, viewW, viewH);
-    const wx = before.size > 0 ? (ax - before.ox) / before.size : 0;
-    const wy = before.size > 0 ? (ay - before.oy) / before.size : 0;
+    const dx = ax - before.ox;
+    const dy = ay - before.oy;
+    const tw = before.size;
+    const th = before.size * ISO_TH;
+    const col = tw > 0 ? (dx / (tw / 2) + dy / (th / 2)) / 2 : 0;
+    const row = th > 0 ? (dy / (th / 2) - dx / (tw / 2)) / 2 : 0;
 
-    userZoom = next <= 1.001 ? 1 : next;
-    if (userZoom === 1) {
-      panX = 0;
-      panY = 0;
-      return userZoom;
-    }
-
+    userZoom = next;
     const insets = currentUiInsets();
     const fit = fitCellSize(g, viewW, viewH, insets);
     const size = fit * userZoom;
-    const contentW = viewW - insets.left - insets.right;
-    const contentH = viewH - insets.top - insets.bottom;
-    const boardW = size * g.cols;
-    const boardH = size * g.rows;
-    const desiredOx = ax - wx * size;
-    const desiredOy = ay - wy * size;
-    panX = desiredOx - (insets.left + (contentW - boardW) / 2);
-    panY = desiredOy - (insets.top + (contentH - boardH) / 2);
+    const rel = isoRel(col, row, size);
+    panX += ax - (before.ox); // keep layout stable then recompute pan from anchor
+    // アンカー点が同じ画面位置に残るよう ox を合わせる
+    const afterGuess = computeLayout(g, viewW, viewH);
+    panX += ax - (afterGuess.ox + rel.x);
+    panY += ay - (afterGuess.oy + rel.y);
     return userZoom;
   }
 
@@ -274,7 +323,47 @@ export function createRenderer(canvas) {
     userZoom = 1;
     panX = 0;
     panY = 0;
+    followOn = false;
     return userZoom;
+  }
+
+  function focusFollow() {
+    followOn = true;
+    userZoom = Math.max(userZoom, ZOOM_DEFAULT);
+    panX = 0;
+    panY = 0;
+    return userZoom;
+  }
+
+  function isoPoint(col, row, hop, size, ox, oy) {
+    const rel = isoRel(col, row, size);
+    return { x: ox + rel.x, y: oy + rel.y - hop * size };
+  }
+
+  function diamondPath(cx, cy, size, inset = 0) {
+    const hw = size / 2 - inset;
+    const hh = size * ISO_TH / 2 - inset * ISO_TH;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - hh);
+    ctx.lineTo(cx + hw, cy);
+    ctx.lineTo(cx, cy + hh);
+    ctx.lineTo(cx - hw, cy);
+    ctx.closePath();
+  }
+
+  function spriteFor(charId) {
+    const ch = getCharacter(charId);
+    if (!spriteCache[ch.id]) {
+      const img = new Image();
+      img.src = ch.sprite;
+      spriteCache[ch.id] = img;
+    }
+    return spriteCache[ch.id];
+  }
+
+  function showSpeech(playerId, text, ms = 2400) {
+    if (playerId == null || !text) return;
+    speeches[playerId] = { text: String(text), until: performance.now() + ms };
   }
 
   function panBy(dx, dy) {
@@ -285,13 +374,10 @@ export function createRenderer(canvas) {
     const viewW = canvas.clientWidth;
     const viewH = canvas.clientHeight;
     const insets = currentUiInsets();
+    followOn = false;
     const lay = computeLayout(lastGame, viewW, viewH);
-    const contentW = viewW - insets.left - insets.right;
-    const contentH = viewH - insets.top - insets.bottom;
-    const boardW = lay.size * lastGame.cols;
-    const boardH = lay.size * lastGame.rows;
-    panX = lay.ox - (insets.left + (contentW - boardW) / 2);
-    panY = lay.oy - (insets.top + (contentH - boardH) / 2);
+    panX += dx;
+    panY += dy;
   }
 
   function getLayout() {
@@ -355,10 +441,7 @@ export function createRenderer(canvas) {
     const n = g.map.find((x) => x.id === nodeId);
     if (!n) return null;
     const vg = visualGridPos(n);
-    return {
-      x: layout.ox + vg.col * layout.size + layout.size / 2,
-      y: layout.oy + vg.row * layout.size + layout.size / 2 - vg.hop * layout.size,
-    };
+    return isoPoint(vg.col, vg.row, vg.hop, layout.size, layout.ox, layout.oy);
   }
 
   /** 2マス間の向き（ラジアン）。同一点なら null */
@@ -479,15 +562,12 @@ export function createRenderer(canvas) {
     for (const n of g.map) {
       if (!landSet.has(n.id)) continue;
       const vg = visualGridPos(n);
-      const x = layout.ox + vg.col * size;
-      const y = layout.oy + vg.row * size - vg.hop * size;
-      const pad = size * 0.04;
-      const r = size * 0.1;
+      const pt = isoPoint(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy);
       ctx.save();
       ctx.globalAlpha = 0.7 + pulse * 0.25;
       ctx.strokeStyle = '#5ef0c8';
       ctx.lineWidth = Math.max(3, size * 0.08);
-      roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+      diamondPath(pt.x, pt.y, size, size * 0.06);
       ctx.stroke();
       ctx.restore();
     }
@@ -533,14 +613,11 @@ export function createRenderer(canvas) {
       const n = g.map.find((x) => x.id === nid);
       if (n) {
         const vg = visualGridPos(n);
-        const pad = size * 0.08;
-        const r = size * 0.14;
-        const x = layout.ox + vg.col * size;
-        const y = layout.oy + vg.row * size - vg.hop * size;
+        const pt = isoPoint(vg.col, vg.row, vg.hop, size, layout.ox, layout.oy);
         ctx.globalAlpha = 0.35 + Math.sin(anim.pulse) * 0.15;
         ctx.strokeStyle = cur.color || '#ffe08a';
         ctx.lineWidth = 3;
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+        diamondPath(pt.x, pt.y, size, size * 0.08);
         ctx.stroke();
       }
 
@@ -653,7 +730,7 @@ export function createRenderer(canvas) {
         const pt = warpBezier(a, b, fly, lift);
         if (t >= 1) delete anim.warps[p.id];
         const land = t > 0.88 ? Math.sin(((t - 0.88) / 0.12) * Math.PI) * layout.size * 0.08 : 0;
-        return { x: pt.x + oxf, y: pt.y + layout.size * 0.28 - land };
+        return { x: pt.x + oxf, y: pt.y - land };
       }
     }
     const mv = anim.moves[p.id];
@@ -663,20 +740,20 @@ export function createRenderer(canvas) {
       const a = nodeCenter(g, mv.fromId);
       const b = nodeCenter(g, mv.toId);
       if (a && b) {
-        const hop = Math.sin(Math.PI * ease) * layout.size * 0.22;
+        const hop = Math.sin(Math.PI * ease) * layout.size * 0.55;
         if (t >= 1) delete anim.moves[p.id];
-        return { x: a.x + (b.x - a.x) * ease + oxf, y: a.y + (b.y - a.y) * ease + layout.size * 0.28 - hop };
+        return { x: a.x + (b.x - a.x) * ease + oxf, y: a.y + (b.y - a.y) * ease - hop };
       }
     }
     // 論理 pos が先にワープ先へ進んでいても、演出完了までは出発側に留める
     const holdId = anim.holds[p.id];
     if (holdId != null) {
       const hc = nodeCenter(g, holdId);
-      if (hc) return { x: hc.x + oxf, y: hc.y + layout.size * 0.28 };
+      if (hc) return { x: hc.x + oxf, y: hc.y };
     }
     const c = nodeCenter(g, p.pos);
     if (!c) return null;
-    return { x: c.x + oxf, y: c.y + layout.size * 0.28 };
+    return { x: c.x + oxf, y: c.y };
   }
 
   function drawWarpEffects(g) {
@@ -795,14 +872,14 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     for (const n of g.map) {
       const va = visualGridPos(n);
-      const x = ox + va.col * size + size / 2;
-      const y = oy + va.row * size + size / 2 - va.hop * size;
+      const pa = isoPoint(va.col, va.row, va.hop, size, ox, oy);
       for (const nid of n.nexts) {
         const m = g.map.find((x) => x.id === nid);
         if (!m) continue;
         const vb = visualGridPos(m);
-        ctx.moveTo(x, y);
-        ctx.lineTo(ox + vb.col * size + size / 2, oy + vb.row * size + size / 2 - vb.hop * size);
+        const pb = isoPoint(vb.col, vb.row, vb.hop, size, ox, oy);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
       }
     }
     ctx.stroke();
@@ -822,8 +899,10 @@ export function createRenderer(canvas) {
         if (!a || !b) continue;
         const va = visualGridPos(a);
         const vb = visualGridPos(b);
-        ctx.moveTo(ox + va.col * size + size / 2, oy + va.row * size + size / 2 - va.hop * size);
-        ctx.lineTo(ox + vb.col * size + size / 2, oy + vb.row * size + size / 2 - vb.hop * size);
+        const pa = isoPoint(va.col, va.row, va.hop, size, ox, oy);
+        const pb = isoPoint(vb.col, vb.row, vb.hop, size, ox, oy);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
       }
       ctx.stroke();
       ctx.restore();
@@ -839,10 +918,12 @@ export function createRenderer(canvas) {
       if (n.id > n.warpTo) continue;
       const m = g.map.find((x) => x.id === n.warpTo);
       if (!m) continue;
-      const ax = ox + n.col * size + size / 2;
-      const ay = oy + n.row * size + size / 2;
-      const bx = ox + m.col * size + size / 2;
-      const by = oy + m.row * size + size / 2;
+      const pa = isoPoint(n.col, n.row, 0, size, ox, oy);
+      const pb = isoPoint(m.col, m.row, 0, size, ox, oy);
+      const ax = pa.x;
+      const ay = pa.y;
+      const bx = pb.x;
+      const by = pb.y;
       const mx = (ax + bx) / 2;
       const my = Math.min(ay, by) - size * 0.8;
       ctx.beginPath();
@@ -852,12 +933,14 @@ export function createRenderer(canvas) {
     }
     ctx.restore();
 
-    // マス
-    for (const n of g.map) {
+    // マス（奥から手前へ）
+    const tiles = [...g.map].sort((a, b) => (a.col + a.row) - (b.col + b.row) || a.col - b.col);
+    for (const n of tiles) {
       const vg = visualGridPos(n);
-      const x = ox + vg.col * size;
-      const y = oy + vg.row * size - vg.hop * size;
-      const pad = size * 0.07;
+      const pt = isoPoint(vg.col, vg.row, vg.hop, size, ox, oy);
+      const x = pt.x;
+      const y = pt.y;
+      const pad = size * 0.06;
       const r = size * 0.04;
       const sliding = !!anim.tileSlides[n.id];
       if (sliding) {
@@ -865,7 +948,7 @@ export function createRenderer(canvas) {
         ctx.shadowColor = 'rgba(255, 224, 138, 0.55)';
         ctx.shadowBlur = size * 0.22;
       }
-      roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+      diamondPath(x, y, size, pad);
 
       let fill = '#2a4050';
       let stroke = 'rgba(255,255,255,0.15)';
@@ -913,14 +996,14 @@ export function createRenderer(canvas) {
 
       if (n.type === 'shop') {
         const meta = g.areas[n.area] || AREA_META[n.area];
-        fillShopPattern(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r, meta);
+        fillShopPattern(ctx, x - size / 2, y - size * ISO_TH / 2, size, size * ISO_TH, r, meta);
       }
 
       // 株購入中：対象外エリアを暗く
       if (areaDim) {
         ctx.save();
         ctx.fillStyle = 'rgba(4, 12, 16, 0.55)';
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+        diamondPath(x, y, size, pad);
         ctx.fill();
         ctx.restore();
       }
@@ -929,7 +1012,7 @@ export function createRenderer(canvas) {
       if (landDim) {
         ctx.save();
         ctx.fillStyle = 'rgba(4, 10, 14, 0.32)';
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+        diamondPath(x, y, size, pad);
         ctx.fill();
         ctx.restore();
       }
@@ -945,12 +1028,12 @@ export function createRenderer(canvas) {
         const areaMeta = g.areas[n.area] || AREA_META[n.area];
         ctx.strokeStyle = areaMeta?.patternInk || areaMeta?.color || '#ffe08a';
         ctx.lineWidth = selected ? 4.5 : 2.5;
-        roundRect(ctx, x + pad - 1, y + pad - 1, size - pad * 2 + 2, size - pad * 2 + 2, r + 1);
+        diamondPath(x, y, size, pad - 1);
         ctx.stroke();
         if (selected) {
           ctx.globalAlpha = 0.24 + Math.sin(anim.pulse) * 0.12;
           ctx.fillStyle = areaMeta?.color || '#ffe08a';
-          roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+          diamondPath(x, y, size, pad);
           ctx.fill();
         }
         ctx.restore();
@@ -962,7 +1045,7 @@ export function createRenderer(canvas) {
         ctx.globalAlpha = 0.35 + Math.sin(anim.pulse) * 0.12;
         ctx.strokeStyle = '#9ad7ff';
         ctx.lineWidth = Math.max(2, size * 0.055);
-        roundRect(ctx, x + pad - 1, y + pad - 1, size - pad * 2 + 2, size - pad * 2 + 2, r + 1);
+        diamondPath(x, y, size, pad - 1);
         ctx.stroke();
         ctx.restore();
       }
@@ -973,30 +1056,32 @@ export function createRenderer(canvas) {
         const pulse = 0.28 + Math.sin(anim.pulse * 1.15) * 0.14;
         ctx.globalAlpha = pulse;
         ctx.fillStyle = '#f0c878';
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+        diamondPath(x, y, size, pad);
         ctx.fill();
         ctx.globalAlpha = 0.55 + Math.sin(anim.pulse) * 0.2;
         ctx.strokeStyle = '#ffe6a8';
         ctx.lineWidth = Math.max(2.5, size * 0.07);
-        roundRect(ctx, x + pad - 1.5, y + pad - 1.5, size - pad * 2 + 3, size - pad * 2 + 3, r + 1);
+        diamondPath(x, y, size, pad - 1.5);
         ctx.stroke();
         ctx.restore();
       }
 
       ctx.strokeStyle = forkOpt ? '#ffe08a' : (areaHot && stockHighlightArea != null ? '#fffef5' : stroke);
       ctx.lineWidth = forkOpt ? 4 : (areaHot && stockHighlightArea != null ? 3.5 : (owner ? 3.5 : 1.5));
-      roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+      diamondPath(x, y, size, pad);
       ctx.stroke();
 
       // 所有者の色帯（上辺）— プレイヤー単色。グループ模様と分離
       if (owner) {
         ctx.fillStyle = owner.color;
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, Math.max(4, size * 0.14), r);
+        diamondPath(x, y, size, pad);
+        ctx.globalAlpha = 0.35;
         ctx.fill();
+        ctx.globalAlpha = 1;
         // 角バッジ
         const br = Math.max(7, size * 0.16);
         ctx.beginPath();
-        ctx.arc(x + size - pad - br * 0.2, y + pad + br * 0.9, br, 0, Math.PI * 2);
+        ctx.arc(x + size * 0.28, y - size * 0.12, br, 0, Math.PI * 2);
         ctx.fillStyle = owner.color;
         ctx.fill();
         ctx.strokeStyle = '#fff';
@@ -1006,14 +1091,14 @@ export function createRenderer(canvas) {
         ctx.font = `800 ${Math.max(8, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText((owner.name || '?').slice(0, 1), x + size - pad - br * 0.2, y + pad + br * 0.9);
+        ctx.fillText((owner.name || '?').slice(0, 1), x + size * 0.28, y - size * 0.12);
       }
 
       if (forkOpt) {
         ctx.save();
         ctx.globalAlpha = 0.35 + Math.sin(anim.pulse) * 0.15;
         ctx.fillStyle = '#ffe08a';
-        roundRect(ctx, x + pad, y + pad, size - pad * 2, size - pad * 2, r);
+        diamondPath(x, y, size, pad);
         ctx.fill();
         ctx.restore();
       }
@@ -1024,7 +1109,7 @@ export function createRenderer(canvas) {
         ctx.globalAlpha = 0.25 + Math.sin(anim.pulse) * 0.15;
         ctx.strokeStyle = '#ffe08a';
         ctx.lineWidth = 3;
-        roundRect(ctx, x + pad - 2, y + pad - 2, size - pad * 2 + 4, size - pad * 2 + 4, r + 2);
+        diamondPath(x, y, size, Math.max(0, pad - 2));
         ctx.stroke();
         ctx.restore();
       }
@@ -1040,37 +1125,33 @@ export function createRenderer(canvas) {
         ctx.globalAlpha = labelAlpha;
         ctx.font = `700 ${Math.max(9, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = '#fffef5';
-        ctx.fillText(n.label.slice(0, 3), x + size / 2, y + size / 2 - size * 0.14);
-        ctx.font = `800 ${Math.max(8, size * 0.15)}px "Zen Maru Gothic", sans-serif`;
+          ctx.fillText(n.label.slice(0, 3), x, y - size * 0.06);
+        ctx.font = `800 ${Math.max(8, size * 0.14)}px "Zen Maru Gothic", sans-serif`;
         if (n.owner >= 0) {
-          // 所有店は「止まると払う料」を主表示（価格より重要）
           const closed = !!(n.eventHoliday || g.players[n.owner]?.shopsClosed);
           const toll = calcToll(g, n);
           ctx.fillStyle = closed ? 'rgba(255, 196, 150, 0.95)' : '#ffc2b4';
-          ctx.fillText(closed ? '店休・料0' : `料${toll.toLocaleString()}`, x + size / 2, y + size / 2 + size * 0.12);
-          ctx.font = `600 ${Math.max(7, size * 0.12)}px "Zen Maru Gothic", sans-serif`;
-          ctx.fillStyle = 'rgba(255,255,255,0.72)';
-          ctx.fillText(`${n.price.toLocaleString()}G`, x + size / 2, y + size / 2 + size * 0.32);
+          ctx.fillText(closed ? '店休' : `料${toll.toLocaleString()}`, x, y + size * 0.1);
         } else {
           ctx.fillStyle = 'rgba(255,255,255,0.92)';
-          ctx.fillText(`${n.price.toLocaleString()}G`, x + size / 2, y + size / 2 + size * 0.18);
+          ctx.fillText(`${n.price.toLocaleString()}G`, x, y + size * 0.1);
         }
         ctx.restore();
       } else if (n.type === 'mark') {
         ctx.font = `900 ${Math.max(16, size * 0.42)}px "Fredoka", sans-serif`;
-        ctx.fillText(SUIT_LABELS[n.mark], x + size / 2, y + size / 2);
+        ctx.fillText(SUIT_LABELS[n.mark], x, y);
       } else if (n.type === 'minigame') {
         ctx.font = `800 ${Math.max(9, size * 0.2)}px "Zen Maru Gothic", sans-serif`;
-        ctx.fillText(MINIGAME_ICON[n.game] || TYPE_ICON.minigame, x + size / 2, y + size / 2 - size * 0.08);
+        ctx.fillText(MINIGAME_ICON[n.game] || TYPE_ICON.minigame, x, y - size * 0.06);
         ctx.font = `700 ${Math.max(8, size * 0.16)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.fillText((n.label || '遊').slice(0, 3), x + size / 2, y + size / 2 + size * 0.2);
+        ctx.fillText((n.label || '遊').slice(0, 3), x, y + size * 0.1);
       } else if (n.type === 'holiday' || n.type === 'event' || n.type === 'scratch') {
         ctx.font = `800 ${Math.max(9, size * 0.22)}px "Zen Maru Gothic", sans-serif`;
-        ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x + size / 2, y + size / 2);
+        ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       } else {
         ctx.font = `800 ${Math.max(11, size * 0.28)}px "Zen Maru Gothic", sans-serif`;
-        ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x + size / 2, y + size / 2);
+        ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       }
       if (sliding) ctx.restore();
     }
@@ -1104,39 +1185,62 @@ export function createRenderer(canvas) {
       const idx = list.indexOf(p);
       const pos = tokenDrawPos(g, p, Math.max(0, idx), list.length);
       if (!pos) continue;
-      const rad = layout.size * 0.16;
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
+      const sprH = layout.size * (isCurrent ? 1.55 : 1.35);
+      const img = spriteFor(p.characterId);
+      // 足元の影（厚みなしの2D立ち絵）
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, rad * (warping ? 1.08 : 1), 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = warping ? 0.92 : 1;
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.22, layout.size * 0.08, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = warping ? 2.5 : 2;
-      ctx.stroke();
-      if (isCurrent || warping) {
-        const pulse = rad + 4 + Math.sin(anim.pulse) * 2;
+      ctx.restore();
+      if (img && img.complete && img.naturalWidth) {
+        const sprW = sprH * (img.naturalWidth / img.naturalHeight);
+        ctx.drawImage(img, pos.x - sprW / 2, pos.y - sprH, sprW, sprH);
+      } else {
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = warping ? p.color : 'rgba(255,224,120,0.95)';
-        ctx.lineWidth = warping ? 2.5 : 3;
-        ctx.stroke();
-        if (!warping) {
-          ctx.beginPath();
-          ctx.arc(pos.x, pos.y, pulse + 3, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255,224,120,0.35)';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
+        ctx.arc(pos.x, pos.y - layout.size * 0.3, layout.size * 0.16, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
       }
-      // 進める方向すべてに矢印（移動中は行き先のみ）
+      if (isCurrent || warping) {
+        ctx.save();
+        ctx.strokeStyle = warping ? p.color : 'rgba(255,224,120,0.95)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.26, layout.size * 0.1, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const rad = layout.size * 0.16;
       const facings = tokenFacingAngles(g, p);
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        drawFacingChevron(pos.x, pos.y, rad, facing, p.color, emph, scale);
+        drawFacingChevron(pos.x, pos.y - sprH * 0.15, rad, facing, p.color, emph, scale);
+      }
+      const sp = speeches[p.id];
+      if (sp && sp.until > performance.now()) {
+        const label = sp.text.slice(0, 18);
+        ctx.font = `700 ${Math.max(11, layout.size * 0.2)}px "Zen Maru Gothic", sans-serif`;
+        const tw = ctx.measureText(label).width + 14;
+        const bx = pos.x - tw / 2;
+        const by = pos.y - sprH - 18;
+        ctx.fillStyle = 'rgba(255,252,240,0.94)';
+        roundRect(ctx, bx, by, tw, 22, 8);
+        ctx.fill();
+        ctx.strokeStyle = p.color || '#333';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#2a2118';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, pos.x, by + 11);
+      } else if (sp) {
+        delete speeches[p.id];
       }
     }
 
@@ -1196,12 +1300,22 @@ export function createRenderer(canvas) {
     const viewH = canvas.clientHeight;
     const lay = computeLayout(g, viewW, viewH);
     const { size, ox, oy } = lay;
+    let best = null;
+    let bestD = Infinity;
     for (const n of g.map) {
-      const cx = ox + n.col * size;
-      const cy = oy + n.row * size;
-      if (x >= cx && x <= cx + size && y >= cy && y <= cy + size) return n;
+      const vg = visualGridPos(n);
+      const pt = isoPoint(vg.col, vg.row, vg.hop, size, ox, oy);
+      const dx = Math.abs(x - pt.x) / (size / 2);
+      const dy = Math.abs(y - pt.y) / (size * ISO_TH / 2);
+      if (dx + dy <= 1.05) {
+        const d = dx + dy;
+        if (d < bestD) {
+          bestD = d;
+          best = n;
+        }
+      }
     }
-    return null;
+    return best;
   }
 
   /** @param {number|null} area 強調するエリア。null は強調なし（通常マス表示）。mode=true で株UI中のハイライト */
@@ -1263,6 +1377,8 @@ export function createRenderer(canvas) {
     zoomBy,
     panBy,
     getLayout,
+    showSpeech,
+    focusFollow,
     getZoomMax,
     ZOOM_MIN,
     /** @deprecated getZoomMax() を使う（スマホは上限が異なる） */
