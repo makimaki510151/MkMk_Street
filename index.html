@@ -230,6 +230,16 @@
             </fieldset>
           </div>
           <div id="seat-editors" class="seat-editors-compact"></div>
+          <div class="shared-pickers">
+            <div class="field">
+              <span class="field-label">色（選んだ席に割り当て）</span>
+              <div id="setup-color-palette" class="color-picker color-picker-lg" role="listbox" aria-label="プレイヤー色"></div>
+            </div>
+            <div class="field">
+              <span class="field-label">キャラクター（選んだ席に割り当て）</span>
+              <div id="setup-char-palette" class="char-picker char-picker-lg" role="listbox" aria-label="キャラクター"></div>
+            </div>
+          </div>
           <div class="row-actions">
             <button class="btn" id="btn-setup-back">戻る</button>
             <button class="btn primary" id="btn-start-game">ゲーム開始</button>
@@ -258,12 +268,12 @@
             <input id="lobby-name" maxlength="12" value="プレイヤー" />
           </label>
           <div class="field">
-            <span class="field-label">プレイヤー色</span>
-            <div id="lobby-color-picker" class="color-picker" role="listbox" aria-label="プレイヤー色"></div>
+            <span class="field-label">プレイヤー色（選んだ人に割り当て）</span>
+            <div id="lobby-color-picker" class="color-picker color-picker-lg" role="listbox" aria-label="プレイヤー色"></div>
           </div>
           <div class="field">
-            <span class="field-label">キャラクター</span>
-            <div id="lobby-char-picker" class="char-picker" role="listbox" aria-label="キャラクター"></div>
+            <span class="field-label">キャラクター（選んだ人に割り当て）</span>
+            <div id="lobby-char-picker" class="char-picker char-picker-lg" role="listbox" aria-label="キャラクター"></div>
           </div>
           <div id="lobby-room-wrap">
             <label class="field">部屋コード

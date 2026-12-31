@@ -4,6 +4,13 @@
  */
 export const PATCH_NOTES = [
   {
+    version: '1.11.7',
+    date: '2026-12-31',
+    items: [
+      '色とキャラは席ごとの列ではなく、共通のパレットから選ぶようにした',
+    ],
+  },
+  {
     version: '1.11.6',
     date: '2026-12-31',
     items: [
