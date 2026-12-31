@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   CHARACTERS,
   characterLine,
+  characterLinesFor,
+  setCharacterLineOverrides,
   normalizeCharacterId,
   normalizeLobbyCharacters,
 } from '../js/characters.js';
@@ -10,9 +12,12 @@ import { createGame, serializeState, restoreState } from '../js/engine.js';
 
 describe('characters', () => {
   it('ships unique characters with sprites, lines, and head scale', () => {
-    assert.equal(CHARACTERS.length, 10);
+    assert.equal(CHARACTERS.length, 15);
     const ids = new Set(CHARACTERS.map((c) => c.id));
-    assert.equal(ids.size, 10);
+    assert.equal(ids.size, 15);
+    for (const id of ['akari', 'lira', 'sena', 'kuru', 'iwa']) {
+      assert.ok(CHARACTERS.some((c) => c.id === id));
+    }
     assert.equal(CHARACTERS.find((c) => c.id === 'yoru')?.float, true);
     assert.equal(CHARACTERS.find((c) => c.id === 'leaf')?.scale, 0.5);
     for (const c of CHARACTERS) {
@@ -35,8 +40,19 @@ describe('characters', () => {
   });
 
   it('uses custom speech when provided, otherwise action default', () => {
+    setCharacterLineOverrides({});
     assert.equal(characterLine('mira', 'roll'), 'えいっ、出ろっ！');
     assert.equal(characterLine('mira', 'roll', '指定のセリフ'), '指定のセリフ');
+  });
+
+  it('picks randomly when one condition has multiple lines', () => {
+    setCharacterLineOverrides({ mira: { roll: ['いち', 'に'] } });
+    assert.deepEqual(characterLinesFor('mira', 'roll'), ['いち', 'に']);
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) seen.add(characterLine('mira', 'roll'));
+    assert.ok([...seen].every((line) => line === 'いち' || line === 'に'));
+    assert.equal(seen.size, 2);
+    setCharacterLineOverrides({});
   });
 
   it('createGame stores unique characterId and restore keeps it', () => {
