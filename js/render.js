@@ -66,9 +66,12 @@ const UI_INSETS_BASE = { top: 56, right: 88, bottom: 64, left: 200 };
 const FEED_CLEAR_PAD = 40;
 const ZOOM_MIN = 0.65;
 const ZOOM_MAX_DESKTOP = 3.4;
-const ISO_TH = 0.62;
-/** 奥（小さい row）ほど縮む。列は左右、行は手前へ。斜め45度ではない */
-const PERSP_FAR = 0.46;
+const TILE_DEPTH = 0.18;
+/** 斜め上からの透視カメラ。Three.js は描画・当たり判定の作り直しが大きいので、同じ投影を canvas で行う */
+const CAM_PITCH = 0.58;
+const CAM_Y = 5.4;
+const CAM_Z = 9.2;
+const CAM_FOCAL = 8.4;
 /** 既定は周囲アップ（全体フィットより大きい） */
 const ZOOM_DEFAULT = 2.85;
 /** スマホはデスクトップの2倍まで拡大可 */
@@ -174,18 +177,32 @@ export function createRenderer(canvas) {
 
   /** UI余白を除いた領域に全体が収まるセルサイズ */
   function perspScale(row, rows) {
-    const n = Math.max(1, (rows || 1) - 1);
-    const t = Math.max(0, Math.min(1, row / n));
-    return PERSP_FAR + (1 - PERSP_FAR) * t;
+    return isoRel(0, row, 1, rows, 1).scale;
   }
 
-  function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1) {
-    const sc = perspScale(row, rows);
-    const mid = (cols - 1) / 2;
+  function camPoint(col, row, elev, rows, cols) {
+    const x = col - ((cols || 1) - 1) / 2;
+    const z = row;
+    const y = elev;
+    const dx = x;
+    const dy = y - CAM_Y;
+    const dz = z - ((rows || 1) - 1 + CAM_Z);
+    const cp = Math.cos(CAM_PITCH);
+    const sp = Math.sin(CAM_PITCH);
     return {
-      x: (col - mid) * size * sc,
-      y: row * size * ISO_TH * (0.78 + 0.22 * sc),
-      scale: sc,
+      cx: dx,
+      cy: dy * cp - dz * sp,
+      cz: dy * sp + dz * cp,
+    };
+  }
+
+  function isoRel(col, row, size, rows = layout.rows || 1, cols = layout.cols || 1, elev = 0) {
+    const p = camPoint(col, row, elev, rows, cols);
+    const depth = Math.max(0.45, -p.cz);
+    return {
+      x: (p.cx / depth) * CAM_FOCAL * size,
+      y: (-p.cy / depth) * CAM_FOCAL * size,
+      scale: (CAM_FOCAL / depth) * 0.18,
     };
   }
 
@@ -300,24 +317,32 @@ export function createRenderer(canvas) {
 
     followOn = false;
     const before = computeLayout(g, viewW, viewH);
-    const dx = ax - before.ox;
-    const dy = ay - before.oy;
-    const tw = before.size;
-    const th = before.size * ISO_TH;
-    const col = tw > 0 ? (dx / (tw / 2) + dy / (th / 2)) / 2 : 0;
-    const row = th > 0 ? (dy / (th / 2) - dx / (tw / 2)) / 2 : 0;
+    const grid = screenToGrid(ax, ay, before);
 
     userZoom = next;
-    const insets = currentUiInsets();
-    const fit = fitCellSize(g, viewW, viewH, insets);
-    const size = fit * userZoom;
-    const rel = isoRel(col, row, size);
-    panX += ax - (before.ox); // keep layout stable then recompute pan from anchor
-    // アンカー点が同じ画面位置に残るよう ox を合わせる
-    const afterGuess = computeLayout(g, viewW, viewH);
-    panX += ax - (afterGuess.ox + rel.x);
-    panY += ay - (afterGuess.oy + rel.y);
+    const after = computeLayout(g, viewW, viewH);
+    const rel = isoRel(grid.col, grid.row, after.size, after.rows, after.cols);
+    panX += ax - (after.ox + rel.x);
+    panY += ay - (after.oy + rel.y);
     return userZoom;
+  }
+
+  /** 画面座標を盤の格子座標へ戻す（ズームのマウス中心用） */
+  function screenToGrid(sx, sy, lay) {
+    const px = (sx - lay.ox) / (CAM_FOCAL * lay.size);
+    const py = -((sy - lay.oy) / (CAM_FOCAL * lay.size));
+    // カメラ空間の視線をワールドへ戻し、地面 y=0 と交差させる
+    const cp = Math.cos(-CAM_PITCH);
+    const sp = Math.sin(-CAM_PITCH);
+    const dy = py * cp - (-1) * sp;
+    const dz = py * sp + (-1) * cp;
+    const dx = px;
+    if (Math.abs(dy) < 1e-5) return { col: 0, row: 0 };
+    const t = (0 - CAM_Y) / dy;
+    const x = dx * t;
+    const z = ((lay.rows || 1) - 1 + CAM_Z) + dz * t;
+    const mid = ((lay.cols || 1) - 1) / 2;
+    return { col: x + mid, row: z };
   }
 
   function zoomBy(delta, anchorX, anchorY) {
@@ -356,24 +381,27 @@ export function createRenderer(canvas) {
   function tilePoly(col, row, hop, size, ox, oy, inset = 0) {
     const rows = layout.rows || 1;
     const cols = layout.cols || 1;
-    const back = row - 0.46;
-    const front = row + 0.46;
-    const sc = perspScale(row, rows);
-    const yb = isoRel(col, back, size, rows, cols).y;
-    const yf = isoRel(col, front, size, rows, cols).y;
-    const xc = isoRel(col, row, size, rows, cols).x;
-    const shrink = inset * 2;
-    const w = Math.max(4, size * 0.9 * sc - shrink);
-    const wb = w;
-    const wf = w;
-    const xb = xc;
-    const xf = xc;
-    const hopPx = hop * size;
+    const k = inset > 0 ? Math.max(0.7, 1 - inset / Math.max(8, size * 0.45)) : 1;
+    const half = 0.46 * k;
+    const hopElev = hop * 0.35;
+    const corner = (c, r) => {
+      const p = isoRel(c, r, size, rows, cols, hopElev);
+      return { x: ox + p.x, y: oy + p.y };
+    };
     return {
-      tl: { x: ox + xb - wb / 2, y: oy + yb - hopPx },
-      tr: { x: ox + xb + wb / 2, y: oy + yb - hopPx },
-      br: { x: ox + xf + wf / 2, y: oy + yf - hopPx },
-      bl: { x: ox + xf - wf / 2, y: oy + yf - hopPx },
+      tl: corner(col - half, row - half),
+      tr: corner(col + half, row - half),
+      br: corner(col + half, row + half),
+      bl: corner(col - half, row + half),
+    };
+  }
+
+  function footPoint(col, row, hop, size, ox, oy) {
+    const poly = tilePoly(col, row, hop, size, ox, oy, 0);
+    return {
+      x: (poly.bl.x + poly.br.x) / 2,
+      y: (poly.bl.y + poly.br.y) / 2 - size * 0.02,
+      scale: perspScale(row, layout.rows || 1),
     };
   }
 
@@ -571,6 +599,13 @@ export function createRenderer(canvas) {
     if (!n) return null;
     const vg = visualGridPos(n);
     return isoPoint(vg.col, vg.row, vg.hop, layout.size, layout.ox, layout.oy);
+  }
+
+  function tokenAnchor(g, nodeId) {
+    const n = g.map.find((x) => x.id === nodeId);
+    if (!n) return null;
+    const vg = visualGridPos(n);
+    return footPoint(vg.col, vg.row, vg.hop, layout.size, layout.ox, layout.oy);
   }
 
   /** 2マス間の向き（ラジアン）。同一点なら null */
@@ -847,12 +882,12 @@ export function createRenderer(canvas) {
   }
 
   function tokenDrawPos(g, p, stackIndex, stackCount) {
-    const oxf = (stackIndex - (stackCount - 1) / 2) * layout.size * 0.22;
+    const oxf = (stackIndex - (stackCount - 1) / 2) * layout.size * 0.34;
     const wv = anim.warps[p.id];
     if (wv) {
       const t = warpProgress(wv);
-      const a = nodeCenter(g, wv.fromId);
-      const b = nodeCenter(g, wv.toId);
+      const a = tokenAnchor(g, wv.fromId);
+      const b = tokenAnchor(g, wv.toId);
       if (a && b) {
         const lift = Math.max(layout.size * 1.8, Math.hypot(b.x - a.x, b.y - a.y) * 0.35);
         const fly = warpFlyT(t);
@@ -866,8 +901,8 @@ export function createRenderer(canvas) {
     if (mv) {
       const t = Math.min(1, (performance.now() - mv.start) / mv.dur);
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      const a = nodeCenter(g, mv.fromId);
-      const b = nodeCenter(g, mv.toId);
+      const a = tokenAnchor(g, mv.fromId);
+      const b = tokenAnchor(g, mv.toId);
       if (a && b) {
         const hop = Math.sin(Math.PI * ease) * layout.size * 0.55;
         if (t >= 1) delete anim.moves[p.id];
@@ -877,10 +912,10 @@ export function createRenderer(canvas) {
     // 論理 pos が先にワープ先へ進んでいても、演出完了までは出発側に留める
     const holdId = anim.holds[p.id];
     if (holdId != null) {
-      const hc = nodeCenter(g, holdId);
+      const hc = tokenAnchor(g, holdId);
       if (hc) return { x: hc.x + oxf, y: hc.y };
     }
-    const c = nodeCenter(g, p.pos);
+    const c = tokenAnchor(g, p.pos);
     if (!c) return null;
     return { x: c.x + oxf, y: c.y };
   }
@@ -1070,6 +1105,7 @@ export function createRenderer(canvas) {
       activePoly = tilePoly(vg.col, vg.row, vg.hop, size, ox, oy, 0);
       const x = pt.x;
       const y = pt.y;
+      const tilePx = Math.max(14, Math.hypot(activePoly.tr.x - activePoly.tl.x, activePoly.tr.y - activePoly.tl.y));
       const pad = size * 0.06;
       const r = size * 0.04;
       const sliding = !!anim.tileSlides[n.id];
@@ -1077,6 +1113,26 @@ export function createRenderer(canvas) {
         ctx.save();
         ctx.shadowColor = 'rgba(255, 224, 138, 0.55)';
         ctx.shadowBlur = size * 0.22;
+      }
+      diamondPath(x, y, size, pad);
+      // 手前の厚みで、マスの上に立っている感じを出す
+      if (activePoly) {
+        const rows = layout.rows || 1;
+        const cols = layout.cols || 1;
+        const drop = (c, r) => {
+          const p = isoRel(c, r, size, rows, cols, -TILE_DEPTH + vg.hop * 0.35);
+          return { x: ox + p.x, y: oy + p.y };
+        };
+        const fl = drop(vg.col - 0.46, vg.row + 0.46);
+        const fr = drop(vg.col + 0.46, vg.row + 0.46);
+        ctx.beginPath();
+        ctx.moveTo(activePoly.bl.x, activePoly.bl.y);
+        ctx.lineTo(activePoly.br.x, activePoly.br.y);
+        ctx.lineTo(fr.x, fr.y);
+        ctx.lineTo(fl.x, fl.y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(8, 16, 20, 0.62)';
+        ctx.fill();
       }
       diamondPath(x, y, size, pad);
 
@@ -1218,7 +1274,7 @@ export function createRenderer(canvas) {
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.fillStyle = '#fff';
-        ctx.font = `800 ${Math.max(8, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText((owner.name || '?').slice(0, 1), x + size * 0.28, y - size * 0.12);
@@ -1253,10 +1309,10 @@ export function createRenderer(canvas) {
         const labelAlpha = areaDim ? 0.35 : 1;
         ctx.save();
         ctx.globalAlpha = labelAlpha;
-        ctx.font = `700 ${Math.max(9, size * 0.18)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `700 ${Math.max(8, tilePx * 0.2)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = '#fffef5';
           ctx.fillText(n.label.slice(0, 3), x, y - size * 0.06);
-        ctx.font = `800 ${Math.max(8, size * 0.14)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(7, tilePx * 0.16)}px "Zen Maru Gothic", sans-serif`;
         if (n.owner >= 0) {
           const closed = !!(n.eventHoliday || g.players[n.owner]?.shopsClosed);
           const toll = calcToll(g, n);
@@ -1268,19 +1324,19 @@ export function createRenderer(canvas) {
         }
         ctx.restore();
       } else if (n.type === 'mark') {
-        ctx.font = `900 ${Math.max(16, size * 0.42)}px "Fredoka", sans-serif`;
+        ctx.font = `900 ${Math.max(12, tilePx * 0.42)}px "Fredoka", sans-serif`;
         ctx.fillText(SUIT_LABELS[n.mark], x, y);
       } else if (n.type === 'minigame') {
-        ctx.font = `800 ${Math.max(9, size * 0.2)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.22)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(MINIGAME_ICON[n.game] || TYPE_ICON.minigame, x, y - size * 0.06);
-        ctx.font = `700 ${Math.max(8, size * 0.16)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `700 ${Math.max(7, tilePx * 0.18)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
         ctx.fillText((n.label || '遊').slice(0, 3), x, y + size * 0.1);
       } else if (n.type === 'holiday' || n.type === 'event' || n.type === 'scratch') {
-        ctx.font = `800 ${Math.max(9, size * 0.22)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(8, tilePx * 0.24)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       } else {
-        ctx.font = `800 ${Math.max(11, size * 0.28)}px "Zen Maru Gothic", sans-serif`;
+        ctx.font = `800 ${Math.max(9, tilePx * 0.3)}px "Zen Maru Gothic", sans-serif`;
         ctx.fillText(TYPE_ICON[n.type] || n.label.slice(0, 2), x, y);
       }
       if (sliding) ctx.restore();
@@ -1306,53 +1362,75 @@ export function createRenderer(canvas) {
       byPos[key].push(p);
     });
 
-    for (const p of g.players) {
-      if (p.bankrupt) continue;
+    const drawOrder = g.players.filter((p) => !p.bankrupt).sort((a, b) => {
+      const ac = a.id === g.currentPlayerIdx ? 1 : 0;
+      const bc = b.id === g.currentPlayerIdx ? 1 : 0;
+      return ac - bc;
+    });
+    for (const p of drawOrder) {
       const key = anim.warps[p.id]
         ? anim.warps[p.id].fromId
         : (anim.holds[p.id] != null ? anim.holds[p.id] : p.pos);
       const list = byPos[key] || [p];
       const idx = list.indexOf(p);
-      const pos = tokenDrawPos(g, p, Math.max(0, idx), list.length);
+      const pos = tokenDrawPos(g, p, 0, 1);
       if (!pos) continue;
       const warping = !!anim.warps[p.id];
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
       const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
-      const sprH = (layout.size * 0.78) / headFrac;
+      const acting = isCurrent;
+      // 通常はマス一辺の約1/3。手番だけ従来の大きさ
+      const standH = acting ? (layout.size * 0.42) / 0.48 : layout.size / 3;
+      const charScale = Math.max(0.2, Number(ch.scale) || 1);
+      let sprH = ch.float
+        ? standH * charScale
+        : (acting ? (layout.size * 0.42) / headFrac : (layout.size / 3) * (0.48 / headFrac));
+      const lift = ch.float ? Math.max(layout.size * 0.06, standH * 0.38 - sprH * 0.12) : 0;
+      const forward = acting ? layout.size * 0.06 : 0;
+      const sharing = list.length > 1 && list.some((o) => o.id === g.currentPlayerIdx);
+      if (sharing && !acting) {
+        const others = list.filter((o) => o.id !== g.currentPlayerIdx);
+        const oi = Math.max(0, others.indexOf(p));
+        pos.y -= layout.size * 0.2;
+        pos.x += (oi - (others.length - 1) / 2) * layout.size * 0.22;
+      } else if (!sharing && list.length > 1) {
+        pos.x += (idx - (list.length - 1) / 2) * layout.size * 0.16;
+      }
       const img = spriteFor(p.characterId);
-      // 足元の影（厚みなしの2D立ち絵）
+      // 足元の影（厚みなしの2D立ち絵）。浮遊キャラの影は地面に残す
       ctx.save();
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = ch.float ? 0.18 : 0.28;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.22, layout.size * 0.08, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.2 : 0.1), layout.size * 0.05, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+      // 自分の色の足元リング
+      ctx.save();
+      ctx.strokeStyle = p.color || '#fff';
+      ctx.lineWidth = Math.max(2, layout.size * 0.045);
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (acting ? 0.28 : 0.14), layout.size * (acting ? 0.1 : 0.055), 0, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
         const sprW = sprH * (img.naturalWidth / img.naturalHeight);
-        ctx.drawImage(img, pos.x - sprW / 2, pos.y - sprH, sprW, sprH);
+        ctx.drawImage(img, pos.x - sprW / 2, pos.y + forward - lift - sprH, sprW, sprH);
       } else {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y - layout.size * 0.3, layout.size * 0.16, 0, Math.PI * 2);
         ctx.fillStyle = p.color;
         ctx.fill();
       }
-      if (isCurrent || warping) {
-        ctx.save();
-        ctx.strokeStyle = warping ? p.color : 'rgba(255,224,120,0.95)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.26, layout.size * 0.1, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
       const rad = layout.size * 0.16;
       const facings = tokenFacingAngles(g, p);
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        drawFacingChevron(pos.x, pos.y - sprH * 0.15, rad, facing, p.color, emph, scale);
+        const rx = Math.cos(facing) * layout.size * (acting ? 0.34 : 0.18);
+        const ry = Math.sin(facing) * layout.size * (acting ? 0.13 : 0.07);
+        drawFacingChevron(pos.x + rx, pos.y + layout.size * 0.02 + ry, rad * 0.85, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
       if (sp && sp.until > performance.now()) {
@@ -1360,7 +1438,7 @@ export function createRenderer(canvas) {
         ctx.font = `700 ${Math.max(11, layout.size * 0.2)}px "Zen Maru Gothic", sans-serif`;
         const tw = ctx.measureText(label).width + 14;
         const bx = pos.x - tw / 2;
-        const by = pos.y - sprH - 18;
+        const by = pos.y + forward - lift - sprH - 18;
         ctx.fillStyle = 'rgba(255,252,240,0.94)';
         roundRect(ctx, bx, by, tw, 22, 8);
         ctx.fill();

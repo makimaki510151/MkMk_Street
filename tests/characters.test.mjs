@@ -10,9 +10,11 @@ import { createGame, serializeState, restoreState } from '../js/engine.js';
 
 describe('characters', () => {
   it('ships unique characters with sprites, lines, and head scale', () => {
-    assert.equal(CHARACTERS.length, 8);
+    assert.equal(CHARACTERS.length, 10);
     const ids = new Set(CHARACTERS.map((c) => c.id));
-    assert.equal(ids.size, 8);
+    assert.equal(ids.size, 10);
+    assert.equal(CHARACTERS.find((c) => c.id === 'yoru')?.float, true);
+    assert.equal(CHARACTERS.find((c) => c.id === 'leaf')?.scale, 0.5);
     for (const c of CHARACTERS) {
       assert.match(c.sprite, /assets\/chars\//);
       assert.ok(c.lines.roll);
