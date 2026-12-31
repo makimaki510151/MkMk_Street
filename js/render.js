@@ -1319,19 +1319,25 @@ export function createRenderer(canvas) {
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
       const headFrac = Math.max(0.28, Number(ch.headFrac) || 0.48);
-      const sprH = (layout.size * 0.78) / headFrac;
+      const standH = (layout.size * 0.78) / 0.48;
+      const charScale = Math.max(0.2, Number(ch.scale) || 1);
+      const sprH = ch.float
+        ? standH * charScale
+        : (layout.size * 0.78) / headFrac;
+      // 浮遊キャラは立ちキャラの頭より少し低い位置に頭頂を置く
+      const lift = ch.float ? Math.max(layout.size * 0.18, standH - sprH - layout.size * 0.12) : 0;
       const img = spriteFor(p.characterId);
-      // 足元の影（厚みなしの2D立ち絵）
+      // 足元の影（厚みなしの2D立ち絵）。浮遊キャラの影は地面に残す
       ctx.save();
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = ch.float ? 0.18 : 0.28;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * 0.22, layout.size * 0.08, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y + layout.size * 0.02, layout.size * (ch.float ? 0.14 : 0.22), layout.size * 0.08, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       if (img && img.complete && img.naturalWidth) {
         const sprW = sprH * (img.naturalWidth / img.naturalHeight);
-        ctx.drawImage(img, pos.x - sprW / 2, pos.y - sprH, sprW, sprH);
+        ctx.drawImage(img, pos.x - sprW / 2, pos.y - lift - sprH, sprW, sprH);
       } else {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y - layout.size * 0.3, layout.size * 0.16, 0, Math.PI * 2);
@@ -1352,7 +1358,7 @@ export function createRenderer(canvas) {
       const emph = isCurrent || warping || !!anim.moves[p.id];
       const scale = facings.length >= 3 ? 0.72 : facings.length === 2 ? 0.85 : 1;
       for (const facing of facings) {
-        drawFacingChevron(pos.x, pos.y - sprH * 0.15, rad, facing, p.color, emph, scale);
+        drawFacingChevron(pos.x, pos.y - lift - sprH * 0.15, rad, facing, p.color, emph, scale);
       }
       const sp = speeches[p.id];
       if (sp && sp.until > performance.now()) {
@@ -1360,7 +1366,7 @@ export function createRenderer(canvas) {
         ctx.font = `700 ${Math.max(11, layout.size * 0.2)}px "Zen Maru Gothic", sans-serif`;
         const tw = ctx.measureText(label).width + 14;
         const bx = pos.x - tw / 2;
-        const by = pos.y - sprH - 18;
+        const by = pos.y - lift - sprH - 18;
         ctx.fillStyle = 'rgba(255,252,240,0.94)';
         roundRect(ctx, bx, by, tw, 22, 8);
         ctx.fill();
