@@ -30,6 +30,14 @@ import {
   takeScratchSideEffects,
 } from './eventTable.js';
 import { EVENT_NPC_KINDS } from './eventNpc.js';
+import { normalizeLobbyCharacters } from './characters.js';
+export {
+  CHARACTERS,
+  getCharacter,
+  characterLine,
+  normalizeCharacterId,
+  normalizeLobbyCharacters,
+} from './characters.js';
 import {
   monopolyRate as monopolyRateOf,
   investMultiByMonopolyRate,
@@ -780,7 +788,7 @@ export function createGame({
   const resolvedBankruptLimit = normalizeBankruptLimit(bankruptLimit);
 
   let cpuOrd = 0;
-  const colored = normalizeLobbyColors(players);
+  const colored = normalizeLobbyCharacters(normalizeLobbyColors(players));
   const plist = colored.map((pl, i) => {
     const isCPU = !!pl.isCPU;
     const personality = isCPU
@@ -793,6 +801,7 @@ export function createGame({
       peerId: pl.peerId || null,
       name: pl.name || PLAYER_NAMES_DEFAULT[i] || `P${i + 1}`,
       color: pl.color,
+      characterId: pl.characterId,
       isCPU,
       personality,
       cpuDifficulty: isCPU
@@ -1922,8 +1931,12 @@ export function restoreState(data) {
   }
   // 再接続・旧状態で未知色が残っていてもパレットへ寄せる
   if (Array.isArray(g.players) && g.players.length) {
-    const normalized = normalizeLobbyColors(g.players);
-    g.players = g.players.map((p, i) => ({ ...p, color: normalized[i].color }));
+    const normalized = normalizeLobbyCharacters(normalizeLobbyColors(g.players));
+    g.players = g.players.map((p, i) => ({
+      ...p,
+      color: normalized[i].color,
+      characterId: normalized[i].characterId,
+    }));
   }
   // 店の増資・価格を数値として正規化（欠損で NaN 増資にならないように）
   for (const sq of g.map || []) {

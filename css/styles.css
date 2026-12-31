@@ -1422,10 +1422,35 @@ button.pc-flag.peek-on {
 .seat-editors-compact .seat-row {
   margin-bottom: 0;
   gap: 0.22rem 0.28rem;
-  /* 名前 | CPU | 参加 | 色… を1行に収め、縦を圧縮 */
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
 }
+.char-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.char-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  border: 1px solid rgba(255,255,255,0.18);
+  background: rgba(0,0,0,0.25);
+  color: #fff8ea;
+  border-radius: 8px;
+  padding: 0.1rem 0.28rem 0.1rem 0.1rem;
+  cursor: pointer;
+}
+.char-chip img {
+  width: 28px;
+  height: 36px;
+  object-fit: contain;
+  object-position: bottom;
+}
+.char-chip span { font-size: 0.72rem; }
+.char-chip.on { outline: 2px solid #ffe08a; }
+.char-chip:disabled { opacity: 0.35; cursor: not-allowed; }
+.seat-char-block { grid-column: 1 / -1; }
 .seat-editors-compact .seat-name {
   padding: 0.28rem 0.4rem;
   font-size: 0.78rem;

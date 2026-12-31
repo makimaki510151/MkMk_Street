@@ -43,6 +43,10 @@ import {
   PLAYER_COLOR_LABELS,
   normalizePlayerColor,
   normalizeLobbyColors,
+  CHARACTERS,
+  characterLine,
+  normalizeCharacterId,
+  normalizeLobbyCharacters,
   getCpuPersonality,
   CPU_DIFFICULTIES,
   CPU_DIFFICULTY_KEYS,
@@ -339,7 +343,9 @@ function reclaimOrPushLobbyPlayer(from, data) {
     const others = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.color);
     const prev = app.lobbyPlayers[idx];
     const color = normalizePlayerColor(data.color || prev.color, idx, others);
-    app.lobbyPlayers[idx] = { ...prev, peerId, name, color, isCPU: false };
+    const charOthers = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.characterId);
+    const characterId = normalizeCharacterId(data.characterId || prev.characterId, idx, charOthers);
+    app.lobbyPlayers[idx] = { ...prev, peerId, name, color, characterId, isCPU: false };
     return { reclaimed: true, index: idx };
   }
   if (app.lobbyPlayers.length >= 4) return { full: true };
@@ -349,6 +355,7 @@ function reclaimOrPushLobbyPlayer(from, data) {
     peerId,
     name,
     color: normalizePlayerColor(data.color, i, used),
+    characterId: normalizeCharacterId(data.characterId, i, app.lobbyPlayers.map((p) => p.characterId)),
   });
   return { reclaimed: false, index: i };
 }
@@ -560,6 +567,7 @@ function applyLocalLobbyColor(color) {
     resyncLobbyColors();
     renderLobbyPlayers();
     refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
     if (app.mode === 'host' && app.net) {
       broadcastLobbySync();
     } else if (app.mode === 'guest' && app.net) {
@@ -567,6 +575,7 @@ function applyLocalLobbyColor(color) {
     }
   } else {
     refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
   }
 }
 
@@ -587,6 +596,46 @@ function refreshLobbyColorPicker() {
   });
 }
 
+function applyLocalLobbyChar(charId) {
+  const myKey = myLobbyKey();
+  const idx = app.lobbyPlayers.findIndex((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+  if (idx >= 0) {
+    const others = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.characterId);
+    const next = normalizeCharacterId(charId, idx, others);
+    app.lobbyPlayers[idx].characterId = next;
+    app.lobbyPlayers = normalizeLobbyCharacters(app.lobbyPlayers);
+    renderLobbyPlayers();
+    refreshLobbyCharPicker();
+    if (app.mode === 'host' && app.net) broadcastLobbySync();
+    else if (app.mode === 'guest' && app.net) {
+      app.net.sendToHost({ type: 'lobby_char', characterId: next, peerId: app.net.peerId });
+    }
+  } else {
+    refreshLobbyCharPicker();
+  }
+}
+
+function refreshLobbyCharPicker() {
+  const box = $('#lobby-char-picker');
+  if (!box) return;
+  const myKey = app.lobbyPlayers.length ? myLobbyKey() : null;
+  const me = app.lobbyPlayers.find((p) => lobbyPlayerKey(p) === myKey || (app.mode === 'host' && p.isHost));
+  const selected = me?.characterId || CHARACTERS[0].id;
+  const taken = app.lobbyPlayers.filter((p) => p !== me).map((p) => p.characterId);
+  box.innerHTML = CHARACTERS.map((c) => {
+    const mine = c.id === selected;
+    const blocked = taken.includes(c.id) && !mine;
+    return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
+      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+    </button>`;
+  }).join('');
+  box.querySelectorAll('.char-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!btn.disabled) applyLocalLobbyChar(btn.dataset.char);
+    });
+  });
+}
+
 function setHostPlayerColor(peerId, color) {
   if (app.mode !== 'host') return;
   const idx = app.lobbyPlayers.findIndex((p) => p.peerId === peerId);
@@ -596,6 +645,7 @@ function setHostPlayerColor(peerId, color) {
   resyncLobbyColors();
   renderLobbyPlayers();
   refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
   broadcastLobbySync();
 }
 
@@ -799,6 +849,7 @@ async function attemptGuestReconnect({ room, name } = {}) {
       peerId: info.peerId,
       version: APP_VERSION,
       color: app.lobbyColor,
+      characterId: CHARACTERS[0].id,
       rejoinSeat: rejoin?.seat ?? app.localSeat,
     });
     if (!sent) throw new Error('ホストへ送れませんでした');
@@ -1296,12 +1347,14 @@ function renderSeatEditors(count) {
       <label class="seat-cpu"><input type="checkbox" data-cpu="${i}" ${i > 0 ? 'checked' : ''}/> CPU</label>
       <label class="seat-on"><input type="checkbox" data-on="${i}" ${i < count ? 'checked' : ''}/> 参加</label>
       <div class="seat-color-block color-picker" data-seat-colors="${i}"></div>
+      <div class="seat-char-block char-picker" data-seat-chars="${i}"></div>
     `;
     box.appendChild(row);
     const colorBox = row.querySelector(`[data-seat-colors="${i}"]`);
     colorBox.dataset.color = defaultColor;
   }
   renderSeatEditorsColorsOnly();
+  renderSeatEditorsCharsOnly();
   box.querySelectorAll('input.seat-name').forEach((input) => {
     input.addEventListener('change', () => {
       const allNames = [0, 1, 2, 3].map((i) => (
@@ -1343,10 +1396,46 @@ function readSeatEditors() {
     seats.push({
       name: $(`input.seat-name[data-i="${i}"]`)?.value || `P${i + 1}`,
       color: colorBox?.dataset.color || PLAYER_COLORS[i % PLAYER_COLORS.length],
+      characterId: $(`[data-seat-chars="${i}"]`)?.dataset.char || CHARACTERS[i % CHARACTERS.length].id,
       isCPU: $(`input[data-cpu="${i}"]`)?.checked || false,
     });
   }
-  return normalizeLobbyColors(seats);
+  return normalizeLobbyCharacters(normalizeLobbyColors(seats));
+}
+
+function renderSeatEditorsCharsOnly() {
+  for (let i = 0; i < 4; i++) {
+    const box = $(`[data-seat-chars="${i}"]`);
+    if (!box) continue;
+    if (!box.dataset.char) box.dataset.char = CHARACTERS[i % CHARACTERS.length].id;
+    const taken = [];
+    for (let j = 0; j < 4; j++) {
+      if (j === i) continue;
+      const other = $(`[data-seat-chars="${j}"]`)?.dataset.char;
+      if (other) taken.push(other);
+    }
+    box.dataset.char = normalizeCharacterId(box.dataset.char, i, taken);
+    box.innerHTML = CHARACTERS.map((c) => {
+      const mine = c.id === box.dataset.char;
+      const blocked = taken.includes(c.id) && !mine;
+      return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
+        <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+      </button>`;
+    }).join('');
+    box.querySelectorAll('.char-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        box.dataset.char = btn.dataset.char;
+        renderSeatEditorsCharsOnly();
+      });
+    });
+  }
+}
+
+function speakPlayer(p, action, custom) {
+  if (!p || p.bankrupt) return;
+  const text = characterLine(p.characterId, action, custom);
+  app.renderer?.showSpeech?.(p.id, text);
 }
 
 async function openLobby(role, prefill = {}) {
@@ -1428,6 +1517,7 @@ async function openLobby(role, prefill = {}) {
     app.lobbyColor = PLAYER_COLORS[0];
   }
   refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
   setStatus(
     role === 'host'
       ? '「部屋作成」で部屋を開きます。建て直すときは先に「部屋を解体」してください'
@@ -1504,6 +1594,7 @@ async function openLobby(role, prefill = {}) {
         }];
         renderLobbyPlayers();
         refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
         broadcastLobbySync();
         setStatus(`部屋 ${info.roomCode} を公開中。建て直すときは「部屋を解体」`, 'ok');
       } else {
@@ -1514,6 +1605,7 @@ async function openLobby(role, prefill = {}) {
           peerId: info.peerId,
           version: APP_VERSION,
           color: app.lobbyColor,
+          characterId: CHARACTERS[0].id,
           rejoinSeat: rejoinSeat?.seat,
         });
       }
@@ -1555,6 +1647,7 @@ async function openLobby(role, prefill = {}) {
       peerId: `cpu-${i}`,
       name: `CPU${i}`,
       color: normalizePlayerColor(null, i, used),
+      characterId: normalizeCharacterId(null, i, app.lobbyPlayers.map((p) => p.characterId)),
       isCPU: true,
     });
     resyncLobbyColors();
@@ -1596,6 +1689,7 @@ function renderLobbyPlayers() {
     });
   }
   refreshLobbyColorPicker();
+    refreshLobbyCharPicker();
 }
 
 function handleNetEvent({ from, data }) {
@@ -1670,6 +1764,18 @@ function handleNetEvent({ from, data }) {
         return;
       }
       resyncLobbyColors();
+      renderLobbyPlayers();
+      broadcastLobbySync();
+      return;
+    }
+    if (data.type === 'lobby_char') {
+      if (app.game || app.orderRoll) return;
+      const peerId = data.peerId || from;
+      const idx = app.lobbyPlayers.findIndex((p) => p.peerId === peerId);
+      if (idx < 0) return;
+      const others = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.characterId);
+      app.lobbyPlayers[idx].characterId = normalizeCharacterId(data.characterId, idx, others);
+      app.lobbyPlayers = normalizeLobbyCharacters(app.lobbyPlayers);
       renderLobbyPlayers();
       broadcastLobbySync();
       return;
@@ -2659,6 +2765,7 @@ function confirmOrderRollStart() {
     peerId: p.peerId,
     name: p.name,
     color: p.color,
+    characterId: p.characterId,
     isCPU: !!p.isCPU,
   }));
   const goal = o.goal;
@@ -3215,6 +3322,7 @@ function enterGame() {
     game: app.game,
     hideDiceResult: !!app.hideDiceResult,
   }));
+  app.renderer.focusFollow?.();
   bindBoardZoomControls(canvas);
   bindGameControls();
   bindModalTools();
@@ -4114,7 +4222,12 @@ async function applyLocalAction(action) {
       }
       if (result.state) commitGameState(result.state);
       if (result.warps?.length) armWarpHolds(result.warps);
-      if (action.choice.action === 'buy' && pend.type === 'buy_shop') audio.sfx.buy();
+      if (action.choice.action === 'buy' && pend.type === 'buy_shop') {
+        audio.sfx.buy();
+        speakPlayer(app.game.players[pend.playerId], 'buy');
+      } else if (pend.type === 'buy_shop' && action.choice.action !== 'buy') {
+        speakPlayer(app.game.players[pend.playerId], 'skip');
+      }
       if (result.fiveBuy) presentFiveBuyFx(result);
       if (result.monopolyBreak) presentMonopolyBreakFx(result);
       if (result.monopoly) presentMonopolyFx(result);
@@ -4413,7 +4526,10 @@ function onLandingSfx() {
   if (!g) return;
   if (g.phase === 'gameover') audio.sfx.win();
   else if (g.pending?.type === 'buy_shop') { /* wait */ }
-  else if (g.logs[0]?.kind === 'toll') audio.sfx.toll();
+  else if (g.logs[0]?.kind === 'toll') {
+    audio.sfx.toll();
+    speakPlayer(currentPlayer(g), 'toll');
+  }
 }
 
 async function playDiceOverlay(face, remote = false, opts = {}) {
@@ -4431,6 +4547,7 @@ async function playDiceOverlay(face, remote = false, opts = {}) {
   $('#dice-face').textContent = '?';
   $('#dice-face').classList.remove('pop');
   if (!remote) audio.sfx.dice();
+  speakPlayer(currentPlayer(app.game), 'roll');
 
   const start = performance.now();
   while (performance.now() - start < 1100) {
@@ -6165,6 +6282,7 @@ function maybeYourTurnChime() {
   if (!mine || app.lastTurnKey === key) return;
   app.lastTurnKey = key;
   audio.sfx.yourTurn();
+  speakPlayer(cur, 'turn');
   if (app.mode === 'host') broadcastFx({ kind: 'yourTurn', seat: cur.id, key });
 }
 
