@@ -44,6 +44,7 @@ import {
   normalizePlayerColor,
   normalizeLobbyColors,
   CHARACTERS,
+  getCharacter,
   characterLine,
   characterLinesFor,
   defaultCharacterLines,
@@ -6628,16 +6629,20 @@ function refreshGameUI() {
     const stockLine = stockBits.length
       ? `<div class="pc-stocks">${stockBits.join('')}</div>`
       : '<div class="pc-stocks empty">株なし</div>';
+    const ch = getCharacter(p.characterId);
     return `
-      <div class="player-card ${active} ${me} ${myTurnCard}" data-pid="${p.id}" style="--pc:${p.color}">
-        <div class="pc-head"><span class="pc-dot"></span><strong>${escapeHtml(p.name)}</strong>${myTurnCard ? '<span class="pc-turn-badge">あなたの番</span>' : ''}<span class="pc-lv">Lv.${p.level}</span></div>
-        <div class="pc-money${a.cash < 0 ? ' debt' : ''}" data-cash="${a.cash}">${a.cash.toLocaleString()}G</div>
-        <div class="pc-assets">総資産 ${a.total.toLocaleString()}G</div>
-        <div class="pc-sub">店 ${shopCount}軒 · ${a.shopAsset.toLocaleString()}G / 株 ${a.stockAsset.toLocaleString()}G</div>
-        ${stockLine}
-        <div class="pc-marks">${marks}${wilds}</div>
-        ${status ? `<div class="pc-status">${status}</div><div class="pc-status-detail" hidden></div>` : ''}
-        ${p.bankrupt ? '<div class="pc-bust">破産</div>' : ''}
+      <div class="player-card ${active} ${me} ${myTurnCard}${p.bankrupt ? ' bust' : ''}" data-pid="${p.id}" data-char="${escapeHtml(ch.id)}" style="--pc:${p.color}">
+        <div class="pc-body">
+          <div class="pc-head"><span class="pc-dot"></span><strong>${escapeHtml(p.name)}</strong>${myTurnCard ? '<span class="pc-turn-badge">あなたの番</span>' : ''}<span class="pc-lv">Lv.${p.level}</span></div>
+          <div class="pc-money${a.cash < 0 ? ' debt' : ''}" data-cash="${a.cash}">${a.cash.toLocaleString()}G</div>
+          <div class="pc-assets">総資産 ${a.total.toLocaleString()}G</div>
+          <div class="pc-sub">店 ${shopCount}軒 · ${a.shopAsset.toLocaleString()}G / 株 ${a.stockAsset.toLocaleString()}G</div>
+          ${stockLine}
+          <div class="pc-marks">${marks}${wilds}</div>
+          ${status ? `<div class="pc-status">${status}</div><div class="pc-status-detail" hidden></div>` : ''}
+          ${p.bankrupt ? '<div class="pc-bust">破産</div>' : ''}
+        </div>
+        <img class="pc-char" src="${escapeHtml(ch.sprite)}" alt="${escapeHtml(ch.name)}" draggable="false" />
       </div>
     `;
   }).join('');

@@ -4,6 +4,13 @@
  */
 export const PATCH_NOTES = [
   {
+    version: '1.11.11',
+    date: '2027-01-02',
+    items: [
+      '手番タブの各プレイヤーカードに、選んだキャラを表示するようにした',
+    ],
+  },
+  {
     version: '1.11.10',
     date: '2026-12-31',
     items: [
