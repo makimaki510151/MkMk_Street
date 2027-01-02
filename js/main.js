@@ -1175,6 +1175,24 @@ function bindSideChrome() {
   window.matchMedia?.(MOBILE_UI_MQ)?.addEventListener?.('change', (ev) => {
     if (!ev.matches) closeSideSheet();
   });
+  $('#event-feed')?.addEventListener('click', (e) => {
+    const stamp = e.target.closest?.('.event-stamp');
+    if (!stamp) return;
+    e.stopPropagation();
+    openEventDetail(stamp);
+  });
+  $('#event-feed')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const stamp = e.target.closest?.('.event-stamp');
+    if (!stamp) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openEventDetail(stamp);
+  });
+  $('#btn-event-detail-close')?.addEventListener('click', () => closeEventDetail());
+  $('#event-detail')?.addEventListener('click', (e) => {
+    if (e.target.id === 'event-detail') closeEventDetail();
+  });
   $('#btn-feed-toggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const wrap = $('#event-feed-wrap');
@@ -7994,6 +8012,12 @@ function bindSpaceShortcuts() {
     if (e.repeat) return;
     if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
 
+    if (!$('#event-detail')?.hidden) {
+      e.preventDefault();
+      closeEventDetail();
+      return;
+    }
+
     // 出来事フラッシュ（つづける）
     if (app.eventFlashOpen) {
       e.preventDefault();
@@ -8055,6 +8079,11 @@ function bindEventFlashControls() {
     dismissEventFlash();
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#event-detail')?.hidden) {
+      e.preventDefault();
+      closeEventDetail();
+      return;
+    }
     if (!app.eventFlashOpen) return;
     if (e.key === 'Enter' || e.key === 'Escape') {
       e.preventDefault();
@@ -8064,6 +8093,27 @@ function bindEventFlashControls() {
 }
 
 /** 左上フィードへ即時スタンプ追加（上→下・さかのぼり可） */
+function openEventDetail(stamp) {
+  const panel = $('#event-detail');
+  if (!panel || !stamp) return;
+  const color = stamp.dataset.color || '#ffe08a';
+  panel.style.setProperty('--edc', color);
+  const glyph = stamp.dataset.glyph || '!';
+  const glyphEl = $('#ed-glyph');
+  if (glyphEl) glyphEl.textContent = glyph;
+  $('#ed-kicker').textContent = stamp.dataset.kicker || '出来事';
+  $('#ed-title').textContent = stamp.dataset.title || '出来事';
+  $('#ed-detail').textContent = stamp.dataset.detail || '詳細はありません';
+  panel.hidden = false;
+  audio.sfx.click();
+}
+
+function closeEventDetail() {
+  const panel = $('#event-detail');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+}
+
 function pushEventStamp({ kicker, title, detail, kind, color, mine, visual, silentStamp }) {
   const feed = $('#event-feed');
   if (!feed) return;
@@ -8073,6 +8123,14 @@ function pushEventStamp({ kicker, title, detail, kind, color, mine, visual, sile
   stamp.className = 'event-stamp';
   stamp.dataset.kind = kind || 'info';
   stamp.dataset.mine = mine ? '1' : '0';
+  stamp.dataset.kicker = kicker || '';
+  stamp.dataset.title = title || '';
+  stamp.dataset.detail = detail || title || kicker || '';
+  stamp.dataset.glyph = String(v.glyph || '!');
+  stamp.dataset.color = color || '#ffe08a';
+  stamp.setAttribute('role', 'button');
+  stamp.tabIndex = 0;
+  stamp.title = 'クリックで詳細';
   stamp.style.setProperty('--eb', color || '#ffe08a');
   const glyph = String(v.glyph || '!');
   stamp.innerHTML = `
@@ -8522,11 +8580,17 @@ function showChoiceModal(g) {
       if (!panel || !m) return;
       const preview = Math.min(rem, 100);
       const payPreview = hasHalf ? Math.ceil(preview / 2) : preview;
+      const cash = Math.max(0, Number(investor?.cash) || 0);
+      const affordable = hasHalf ? cash * 2 : cash;
+      const maxAmount = Math.max(0, Math.min(rem, affordable));
       panel.innerHTML = `
         <p class="modal-lead">選択中: <strong>${escapeHtml(m.sq.label)}</strong> <span class="hint">（${escapeHtml(m.code)} ${escapeHtml(m.area)}）</span></p>
         <p>買い物料 ${calcToll(g, m.sq).toLocaleString()}G / 増資残り <strong>${rem.toLocaleString()}G</strong></p>
         <p class="hint">独占率 ${m.owned}/${m.total}（${m.pct}%）→ 上限倍率×${m.multi}（上限 ${m.maxInv.toLocaleString()}G）</p>
-        <label class="field">増資額 <input type="number" id="m-amt" min="0" max="${rem}" value="${preview}" ${rem <= 0 ? 'disabled' : ''} /></label>
+        <div class="invest-amount-row">
+          <label class="field">増資額 <input type="number" id="m-amt" min="0" max="${rem}" value="${preview}" ${rem <= 0 ? 'disabled' : ''} /></label>
+          <button type="button" class="btn" id="m-inv-max" ${maxAmount <= 0 ? 'disabled' : ''} title="いま払える最大額にする">マックス</button>
+        </div>
         ${hasHalf ? `<p class="invest-half-pay">支払い <strong id="m-pay">${payPreview.toLocaleString()}G</strong>（半額クーポン）</p>` : ''}
         <div class="modal-actions">
           <button class="btn primary" id="m-inv" ${rem <= 0 ? 'disabled' : ''}>${rem <= 0 ? '増資上限です' : '増資する'}</button>
@@ -8539,6 +8603,12 @@ function showChoiceModal(g) {
         payEl.textContent = `${Math.ceil(amount / 2).toLocaleString()}G`;
       };
       amtInput?.addEventListener('input', syncPay);
+      $('#m-inv-max')?.addEventListener('click', () => {
+        if (!amtInput || maxAmount <= 0) return;
+        amtInput.value = String(maxAmount);
+        syncPay();
+        audio.sfx.click();
+      });
       $('#m-inv').onclick = () => {
         const amount = Number($('#m-amt').value) || 0;
         hideModal();
@@ -9087,6 +9157,7 @@ function showChoiceModal(g) {
     const short = Math.max(0, target - (p?.cash || 0));
     const reasonLabel = {
       toll: '買い物料の支払い後',
+      event: 'イベントの支払い後',
       five_buy: '5倍買いのため',
       any_shop_buy: '指名買収のため',
       vacant_shop_buy: '空き店の倍額購入のため',
@@ -9119,7 +9190,10 @@ function showChoiceModal(g) {
       </div>`;
     }).join('');
     const canContinue = (p?.cash || 0) >= target;
-    const mustPay = pend.resume?.type === 'after_toll' || pend.reason === 'toll';
+    const mustPay = pend.resume?.type === 'after_toll'
+      || pend.resume?.type === 'after_event'
+      || pend.reason === 'toll'
+      || pend.reason === 'event';
     const canExec = canContinue && pend.resume && ['five_buy', 'any_shop_buy', 'vacant_shop_buy', 'buy_shop', 'invest'].includes(pend.resume.type);
     const execLabel = {
       five_buy: '調達完了 — 5倍買いする',
@@ -9134,7 +9208,7 @@ function showChoiceModal(g) {
         ／ 目標 <strong>${target.toLocaleString()}G</strong>
         ${short > 0 ? `（あと ${short.toLocaleString()}G）` : '（達成）'}</p>
       <p class="hint">自動では売りません。株や物件を自分で選んで売却してください。自分のターン内でエリアごとに${STOCK_SELL_PRESSURE_MIN}枚売るごとに売却後の株価が下がります（次の自分の番で累計リセット）。${
-        mustPay && !canContinue ? ' 買い物料不足のときは調達か破産が必要です。' : ''
+        mustPay && !canContinue ? ' 不足分を払うまで調達か破産が必要です。' : ''
       }</p>
       <div class="raise-section"><h4>株</h4>${stockRows || '<p class="hint">売却できる株がありません</p>'}</div>
       <div class="raise-section"><h4>物件（半額売却）</h4>${shopRows || '<p class="hint">売却できる物件がありません</p>'}</div>

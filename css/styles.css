@@ -2205,6 +2205,72 @@ button.pc-flag.peek-on {
   background: color-mix(in srgb, var(--surface) 90%, var(--eb));
   border: 1px solid color-mix(in srgb, var(--eb) 55%, var(--line));
   animation: stampIn 0.14s ease-out both;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+}
+.event-stamp:hover,
+.event-stamp:focus-visible {
+  border-color: color-mix(in srgb, var(--eb) 80%, #fff);
+  outline: none;
+}
+#event-detail {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(12, 14, 16, 0.42);
+  pointer-events: auto;
+}
+#event-detail[hidden] { display: none !important; }
+.ed-card {
+  width: min(420px, 92%);
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 1rem 1.05rem 0.9rem;
+  border-radius: var(--radius);
+  background: #1a1612;
+  border: 1px solid color-mix(in srgb, var(--edc, var(--accent)) 55%, var(--line));
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+.ed-glyph {
+  width: 2.6rem;
+  height: 2.6rem;
+  margin: 0 auto 0.45rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--edc, var(--accent)) 22%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--edc, var(--accent)) 45%, var(--line));
+  font-family: var(--display);
+  font-weight: 800;
+  color: color-mix(in srgb, var(--edc, var(--accent)) 80%, #fff);
+}
+.ed-kicker {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--edc, var(--accent)) 75%, #fff);
+}
+.ed-title {
+  margin-top: 0.2rem;
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.ed-detail {
+  margin: 0.55rem 0 0.8rem;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  text-align: left;
 }
 .event-stamp[data-mine="1"] { border-color: color-mix(in srgb, var(--eb) 80%, #fff); }
 .event-stamp .eb-glyph {
@@ -3295,6 +3361,17 @@ button.pc-flag.peek-on {
   vertical-align: middle;
 }
 #invest-amount-panel { margin-top: 0.55rem; }
+.invest-amount-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+.invest-amount-row .field { flex: 1; margin: 0; }
+.invest-amount-row #m-inv-max {
+  flex: 0 0 auto;
+  min-height: 2.1rem;
+  white-space: nowrap;
+}
 .scratch-followup {
   padding: 0.45rem 0.5rem;
   margin-bottom: 0.15rem;

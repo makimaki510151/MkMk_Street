@@ -3045,7 +3045,9 @@ function resolveLanding(g, p, { passedBank, fromWarp = false } = {}) {
 /** 着地後の共通締め */
 function finishLanding(g, p) {
   if (g.phase === 'gameover') return;
-  if (g.phase === 'await_choice') return;
+  // 資金調達後は pending だけ消えて phase が await_choice のまま残ることがある。
+  // pending があるときだけ選択待ちとして止め、それ以外はターンを進める。
+  if (g.pending) return;
   endTurn(g);
 }
 
