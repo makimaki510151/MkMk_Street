@@ -1641,6 +1641,58 @@ function speakBuyOrSkip(pend, choice) {
   speakPlayer(actor, choice?.action === 'buy' ? 'buy' : 'skip');
 }
 
+function reactToChoice(pend, choice, result) {
+  if (app.mode === 'guest' || !app.game) return;
+  const actor = app.game.players?.[pend?.playerId ?? app.actionActorId];
+  const act = choice?.action;
+  if (pend?.type === 'invest' || pend?.type === 'pick_invest') {
+    if (act && act !== 'skip' && act !== 'done' && act !== 'cancel') speakPlayer(actor, 'invest');
+  } else if (pend?.type === 'level_up' && act !== 'skip' && act !== 'done') {
+    speakPlayer(actor, 'levelup');
+  } else if (pend?.type === 'stock' && act === 'buy') {
+    speakPlayer(actor, 'stockbuy');
+  } else if ((pend?.type === 'stock' && act === 'sell') || act === 'sell_stock') {
+    speakPlayer(actor, 'stocksell');
+  } else if (pend?.type === 'raise_funds' && (act === 'sell_stock' || act === 'sell_shop')) {
+    speakPlayer(actor, 'debt');
+  } else if (pend?.type === 'scratch' || result?.scratched) {
+    speakPlayer(actor, 'scratch');
+  } else if (pend?.type === 'shop_trade_compose' || pend?.type === 'shop_trade_offer') {
+    if (act && act !== 'cancel' && act !== 'reject') speakPlayer(actor, 'trade');
+  }
+  reactToTakeover(result);
+}
+
+function reactCpuChoice(pendType, pendPid, result) {
+  if (app.mode === 'guest' || !app.game) return;
+  const actor = app.game.players?.[pendPid];
+  const recent = (app.game.logs || []).slice(0, 6).map((row) => row.text || '').join('\n');
+  if (pendType === 'invest' || pendType === 'pick_invest') {
+    if (recent.includes('増資')) speakPlayer(actor, 'invest');
+  } else if (pendType === 'level_up' && recent.includes('昇進')) {
+    speakPlayer(actor, 'levelup');
+  } else if (pendType === 'stock' && recent.includes('購入')) {
+    speakPlayer(actor, 'stockbuy');
+  } else if (pendType === 'stock' && recent.includes('売却')) {
+    speakPlayer(actor, 'stocksell');
+  } else if (pendType === 'raise_funds' && (recent.includes('売却') || recent.includes('売'))) {
+    speakPlayer(actor, 'debt');
+  } else if (pendType === 'scratch' || result?.scratched) {
+    speakPlayer(actor, 'scratch');
+  } else if (pendType === 'shop_trade_compose' || pendType === 'shop_trade_offer') {
+    speakPlayer(actor, 'trade');
+  }
+  reactToTakeover(result);
+}
+
+function reactToTakeover(result) {
+  if (!result?.fiveBuy || app.mode === 'guest') return;
+  const buyer = app.game?.players?.[result.fiveBuyPlayerId];
+  speakPlayer(buyer, 'fivebuy');
+  const prev = app.game?.players?.[result.fiveBuyPrevOwnerId];
+  if (prev && prev.id !== buyer?.id) speakPlayer(prev, 'seize');
+}
+
 function maybeSpeakTurnLine() {
   const g = app.game;
   if (!g || app.mode === 'guest') return;
@@ -2468,6 +2520,7 @@ function presentMonopolyFx(result) {
   if (!result?.monopoly || !app.game) return;
   const who = app.game.players.find((p) => p.flags?.monopolyBonusClaimed?.[result.area])
     || currentPlayer(app.game);
+  if (!result.remote) speakPlayer(who, 'monopoly');
   const areaName = result.areaName || app.game.areas[result.area]?.name || `エリア${result.area}`;
   const bonus = result.bonus || 0;
   audio.sfx.monopoly();
@@ -2492,6 +2545,10 @@ function presentMonopolyFx(result) {
 function presentMonopolyBreakFx(result) {
   const brk = result?.monopolyBreak;
   if (!brk?.broken || !app.game) return;
+  if (!result.remote) {
+    const victim = app.game.players[brk.ownerId];
+    speakPlayer(victim || currentPlayer(app.game), 'monobreak');
+  }
   const areaName = brk.areaName || app.game.areas[brk.area]?.name || `エリア${brk.area}`;
   audio.sfx.toll();
   const payload = {
@@ -4436,6 +4493,7 @@ async function applyLocalAction(action) {
         audio.sfx.buy();
       }
       speakBuyOrSkip(pend, action.choice);
+      reactToChoice(pend, action.choice, result);
       if (result.fiveBuy) presentFiveBuyFx(result);
       if (result.monopolyBreak) presentMonopolyBreakFx(result);
       if (result.monopoly) presentMonopolyFx(result);
@@ -4448,6 +4506,7 @@ async function applyLocalAction(action) {
       } else if (result.minigame && result.messages) {
         if (result.win) audio.sfx.levelUp();
         else audio.sfx.buy();
+        speakPlayer(app.game.players[pend.playerId], result.win ? 'mgwin' : 'mgloss');
         enqueueBanner({
           kicker: 'ミニゲーム',
           title: result.win ? '当たり！' : '結果発表',
@@ -4496,6 +4555,7 @@ async function applyLocalAction(action) {
     if (!result.ok) return toast(result.error || '売却できません');
     if (result.state) commitGameState(result.state);
     audio.sfx.buy();
+    speakPlayer(app.game.players[pid], 'stocksell');
     syncState();
     refreshGameUI();
     return;
@@ -4691,6 +4751,9 @@ async function continueAdvancing() {
 
     // 銀行通過割込み（昇進→株→方向）
     if (result.bankInterrupt || app.game.phase === 'await_choice') {
+      if (result.bankInterrupt && app.mode !== 'guest') {
+        speakPlayer(app.game.players[pid], 'bank');
+      }
       syncState({ forceNpcSync: true });
       refreshGameUI();
       return;
@@ -4749,14 +4812,22 @@ function onLandingSfx() {
   else if (g.logs[0]?.kind === 'toll') {
     audio.sfx.toll();
     speakPlayer(actor, 'toll');
+    const shop = actor ? getNode(g, actor.pos) : null;
+    const owner = shop?.owner != null ? g.players[shop.owner] : null;
+    if (owner && owner.id !== actor?.id) speakPlayer(owner, 'tollget');
   }
   if (app.mode === 'guest' || !actor) return;
   const node = getNode(g, actor.pos);
   if (!node || g.pending?.type === 'buy_shop') return;
   if (node.type === 'bank') speakPlayer(actor, 'bank');
+  else if (node.type === 'mark') speakPlayer(actor, 'mark');
+  else if (node.type === 'lucky') speakPlayer(actor, 'lucky');
+  else if (node.type === 'holiday' || node.type === 'rest' || actor.resting) speakPlayer(actor, 'rest');
+  else if (node.type === 'shop' && node.owner === actor.id) speakPlayer(actor, 'ownshop');
   else if (node.type === 'event' || node.type === 'scratch' || node.type === 'chance' || node.type === 'minigame') {
-    speakPlayer(actor, 'event');
+    speakPlayer(actor, node.type === 'scratch' ? 'scratch' : 'event');
   }
+  if (actor.cash < 0) speakPlayer(actor, 'debt');
 }
 
 async function playDiceOverlay(face, remote = false, opts = {}) {
@@ -5086,7 +5157,10 @@ async function presentWarpFx(warps, { remote = false } = {}) {
     const who = app.game.players[w.pid];
     const fromLabel = nodeLabel(app.game, w.from);
     const toLabel = nodeLabel(app.game, w.to);
-    if (!remote) broadcastFx({ kind: 'warp', warp: w });
+    if (!remote) {
+      broadcastFx({ kind: 'warp', warp: w });
+      speakPlayer(who, 'warp');
+    }
     showWarpOverlay(who, fromLabel, toLabel);
     app.renderer?.animateWarp(w.pid, w.from, w.to, 1200, who?.color);
     audio.sfx.warp();
@@ -5365,6 +5439,7 @@ async function presentPotionReveal(result = {}) {
     visual: { glyph: '薬', chips: chips.length ? chips : ['カード公開'] },
   };
   if (!result.remote) {
+    speakPlayer(currentPlayer(app.game), 'event');
     broadcastFx({ kind: 'banner', payload });
     broadcastFx({ kind: 'potionReveal', results: rows });
     enqueueBanner(payload);
@@ -5376,6 +5451,18 @@ async function presentPotionReveal(result = {}) {
 async function presentMinigameResult(result) {
   const reveal = result.reveal;
   if (!reveal) return;
+  if (app.mode !== 'guest') {
+    const rows = Array.isArray(reveal.results) ? reveal.results : [];
+    if (rows.length) {
+      for (const row of rows) {
+        const who = app.game?.players?.[row.playerId];
+        const won = row.win ?? row.success ?? reveal.win;
+        speakPlayer(who, won ? 'mgwin' : 'mgloss');
+      }
+    } else {
+      speakPlayer(currentPlayer(app.game), (result.win || reveal.win) ? 'mgwin' : 'mgloss');
+    }
+  }
   app.busy = true;
   broadcastFx({ kind: 'minigameReveal', reveal });
   await playMinigameReveal(reveal);
@@ -6282,6 +6369,7 @@ async function handleHostAction(from, data) {
       if (result.state) commitGameState(result.state);
       if (result.warps?.length) armWarpHolds(result.warps);
       speakBuyOrSkip(pend, action.choice);
+      reactToChoice(pend, action.choice, result);
       if (result.fiveBuy) presentFiveBuyFx(result);
       if (result.monopolyBreak) presentMonopolyBreakFx(result);
       if (result.monopoly) presentMonopolyFx(result);
@@ -6294,6 +6382,7 @@ async function handleHostAction(from, data) {
       } else if (result.minigame && result.messages) {
         if (result.win) audio.sfx.levelUp();
         else audio.sfx.buy();
+        speakPlayer(app.game.players[pend.playerId], result.win ? 'mgwin' : 'mgloss');
         enqueueBanner({
           kicker: 'ミニゲーム',
           title: result.win ? '当たり！' : '結果発表',
@@ -6349,6 +6438,7 @@ async function handleHostAction(from, data) {
     }
     if (result.state) commitGameState(result.state);
     audio.sfx.buy();
+    speakPlayer(app.game.players[seat], 'stocksell');
     syncState();
     refreshGameUI();
   }
@@ -6469,6 +6559,8 @@ function scheduleCpu() {
         const recent = (app.game.logs || []).slice(0, 4).map((row) => row.text || '').join('\n');
         if (recent.includes('を購入')) speakPlayer(app.game.players[pendPid], 'buy');
         else if (recent.includes('見送り')) speakPlayer(app.game.players[pendPid], 'skip');
+      } else {
+        reactCpuChoice(pendType, pendPid, result);
       }
       if (result?.state) commitGameState(result.state);
       if (result?.warps?.length) armWarpHolds(result.warps);
