@@ -48,9 +48,16 @@ describe('characters', () => {
     assert.deepEqual(frameCell(0), { index: 0, col: 0, row: 0 });
     assert.deepEqual(frameCell(14), { index: 14, col: 4, row: 2 });
     assert.equal(boardFrameIndex({ moving: true, now: 0 }), 1);
+    assert.equal(boardFrameIndex({
+      moving: true,
+      now: 0,
+      poseKey: 'surprised',
+      poseUntil: 99999,
+    }), 1);
     assert.equal(boardFrameIndex({ bankrupt: true }), 14);
+    assert.equal(boardFrameIndex({ acting: true }), 0);
     assert.equal(cardPoseKey({ lucky: true }), 'joy');
-    assert.equal(cardPoseKey({ acting: true }), 'thinking');
+    assert.equal(cardPoseKey({ acting: true }), 'idle');
   });
 
   it('prevents duplicate picks and falls back to a free character', () => {

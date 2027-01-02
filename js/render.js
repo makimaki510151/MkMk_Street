@@ -123,6 +123,9 @@ export function createRenderer(canvas) {
   const spriteCache = {};
   /** @type {Record<number, {key:string, until:number}>} */
   const poses = {};
+  /** 1マスごとの移動の切れ目でも歩行を途切れさせない */
+  const walkUntil = {};
+  const WALK_CHAIN_MS = 180;
   /** @type {Record<number, {text:string, until:number}>} */
   const speeches = {};
   /** フィード開閉で left inset が変わったときの再フィット用 */
@@ -475,6 +478,29 @@ export function createRenderer(canvas) {
     poses[playerId] = { key: poseForAction(action), until: performance.now() + ms };
   }
 
+  function markWalking(playerId, dur) {
+    if (playerId == null) return;
+    const until = performance.now() + Math.max(0, Number(dur) || 0) + WALK_CHAIN_MS;
+    walkUntil[playerId] = Math.max(walkUntil[playerId] || 0, until);
+  }
+
+  function endWalk(playerId) {
+    if (playerId == null) {
+      for (const key of Object.keys(walkUntil)) delete walkUntil[key];
+      return;
+    }
+    delete walkUntil[playerId];
+  }
+
+  function isWalking(playerId) {
+    if (anim.moves[playerId] || anim.warps[playerId]) return true;
+    const until = walkUntil[playerId];
+    if (!until) return false;
+    if (until > performance.now()) return true;
+    delete walkUntil[playerId];
+    return false;
+  }
+
   function diceOverlayOpen() {
     const overlay = document.getElementById('dice-overlay');
     return !!(overlay && !overlay.hidden);
@@ -805,6 +831,7 @@ export function createRenderer(canvas) {
       dur,
     };
     if (toId != null) anim.holds[playerId] = toId;
+    markWalking(playerId, dur);
   }
 
   /** 見た目だけ指定マスに固定（スクラッチ結果中など、ワープ演出前） */
@@ -850,6 +877,7 @@ export function createRenderer(canvas) {
       dur,
       color,
     };
+    markWalking(playerId, dur);
   }
 
   function warpProgress(wv) {
@@ -1350,6 +1378,7 @@ export function createRenderer(canvas) {
       const pos = tokenDrawPos(g, p, 0, 1);
       if (!pos) continue;
       const warping = !!anim.warps[p.id];
+      const walking = isWalking(p.id);
       const isCurrent = g.currentPlayerIdx === p.id;
       const ch = getCharacter(p.characterId);
       const acting = isCurrent;
@@ -1371,7 +1400,7 @@ export function createRenderer(canvas) {
         sprW = maxW;
         sprH = sprW / aspect;
       }
-      const movingNow = !!anim.moves[p.id] || warping;
+      const movingNow = !!anim.moves[p.id] || warping || walking;
       if (!movingNow) {
         const node = g.map.find((n) => n.id === key);
         const vg = node ? visualGridPos(node) : null;
@@ -1623,6 +1652,7 @@ export function createRenderer(canvas) {
     getLayout,
     showSpeech,
     setPose,
+    endWalk,
     focusFollow,
     getZoomMax,
     ZOOM_MIN,
