@@ -4,6 +4,13 @@
  */
 export const PATCH_NOTES = [
   {
+    version: '1.11.16',
+    date: '2027-01-02',
+    items: [
+      '増資画面に、いま払える最大額を入れる「マックス」ボタンを追加した',
+    ],
+  },
+  {
     version: '1.11.14',
     date: '2027-01-02',
     items: [

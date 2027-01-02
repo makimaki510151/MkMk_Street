@@ -8522,11 +8522,17 @@ function showChoiceModal(g) {
       if (!panel || !m) return;
       const preview = Math.min(rem, 100);
       const payPreview = hasHalf ? Math.ceil(preview / 2) : preview;
+      const cash = Math.max(0, Number(investor?.cash) || 0);
+      const affordable = hasHalf ? cash * 2 : cash;
+      const maxAmount = Math.max(0, Math.min(rem, affordable));
       panel.innerHTML = `
         <p class="modal-lead">選択中: <strong>${escapeHtml(m.sq.label)}</strong> <span class="hint">（${escapeHtml(m.code)} ${escapeHtml(m.area)}）</span></p>
         <p>買い物料 ${calcToll(g, m.sq).toLocaleString()}G / 増資残り <strong>${rem.toLocaleString()}G</strong></p>
         <p class="hint">独占率 ${m.owned}/${m.total}（${m.pct}%）→ 上限倍率×${m.multi}（上限 ${m.maxInv.toLocaleString()}G）</p>
-        <label class="field">増資額 <input type="number" id="m-amt" min="0" max="${rem}" value="${preview}" ${rem <= 0 ? 'disabled' : ''} /></label>
+        <div class="invest-amount-row">
+          <label class="field">増資額 <input type="number" id="m-amt" min="0" max="${rem}" value="${preview}" ${rem <= 0 ? 'disabled' : ''} /></label>
+          <button type="button" class="btn" id="m-inv-max" ${maxAmount <= 0 ? 'disabled' : ''} title="いま払える最大額にする">マックス</button>
+        </div>
         ${hasHalf ? `<p class="invest-half-pay">支払い <strong id="m-pay">${payPreview.toLocaleString()}G</strong>（半額クーポン）</p>` : ''}
         <div class="modal-actions">
           <button class="btn primary" id="m-inv" ${rem <= 0 ? 'disabled' : ''}>${rem <= 0 ? '増資上限です' : '増資する'}</button>
@@ -8539,6 +8545,12 @@ function showChoiceModal(g) {
         payEl.textContent = `${Math.ceil(amount / 2).toLocaleString()}G`;
       };
       amtInput?.addEventListener('input', syncPay);
+      $('#m-inv-max')?.addEventListener('click', () => {
+        if (!amtInput || maxAmount <= 0) return;
+        amtInput.value = String(maxAmount);
+        syncPay();
+        audio.sfx.click();
+      });
       $('#m-inv').onclick = () => {
         const amount = Number($('#m-amt').value) || 0;
         hideModal();
