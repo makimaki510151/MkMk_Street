@@ -309,13 +309,55 @@ export const LINE_ACTIONS = [
   { id: 'buy', label: 'お店を買うとき' },
   { id: 'skip', label: '購入を見送るとき' },
   { id: 'toll', label: '買い物料を払うとき' },
+  { id: 'tollget', label: '買い物料を受け取ったとき' },
   { id: 'bank', label: '銀行に止まったとき' },
   { id: 'event', label: 'イベントが起きたとき' },
   { id: 'fork', label: '分かれ道を選ぶとき' },
+  { id: 'invest', label: 'お店に増資したとき' },
+  { id: 'levelup', label: 'レベルアップしたとき' },
+  { id: 'stockbuy', label: '株を買ったとき' },
+  { id: 'stocksell', label: '株を売ったとき' },
+  { id: 'fivebuy', label: '高値でお店を奪ったとき' },
+  { id: 'seize', label: 'お店を奪われたとき' },
+  { id: 'monopoly', label: 'エリアを独占したとき' },
+  { id: 'monobreak', label: '独占が崩れたとき' },
+  { id: 'warp', label: 'ワープしたとき' },
+  { id: 'mark', label: 'マークに止まったとき' },
+  { id: 'scratch', label: 'スクラッチしたとき' },
+  { id: 'mgwin', label: 'ミニゲームで勝ったとき' },
+  { id: 'mgloss', label: 'ミニゲームで負けたとき' },
+  { id: 'lucky', label: 'ラッキーになったとき' },
+  { id: 'rest', label: '休みになったとき' },
+  { id: 'debt', label: '資金を工面するとき' },
+  { id: 'trade', label: '物件を取引するとき' },
+  { id: 'ownshop', label: '自分の店に止まったとき' },
   { id: 'win', label: '勝ったとき' },
   { id: 'bankrupt', label: '破産したとき' },
   { id: 'default', label: 'そのほかのとき' },
 ];
+
+/** 追加リアクションの初期セリフ。キャラ個別の文がなければこれを使う */
+export const REACTION_DEFAULTS = {
+  tollget: '買い物料、ありがとう！',
+  invest: 'このお店、もっと強くするよ',
+  levelup: 'レベルアップしたよ！',
+  stockbuy: 'この株、買っておくね',
+  stocksell: 'いったん株を売るね',
+  fivebuy: 'このお店、いただくよ！',
+  seize: 'お店を取られた…！',
+  monopoly: 'このエリア、いただき！',
+  monobreak: '独占が崩れちゃった…',
+  warp: 'ワープするよ！',
+  mark: 'マーク、ゲット！',
+  scratch: 'どれが出るかな',
+  mgwin: 'ミニゲーム、勝った！',
+  mgloss: 'ミニゲーム、負けちゃった…',
+  lucky: 'ラッキー！',
+  rest: 'ちょっと休むね',
+  debt: '資金を工面しないと…',
+  trade: '物件の取引だね',
+  ownshop: '自分のお店に帰ってきた',
+};
 
 /** @type {Record<string, Record<string, string[]>>} */
 let lineOverrides = {};
@@ -326,7 +368,7 @@ export function setCharacterLineOverrides(data) {
 
 export function defaultCharacterLines(charId, action) {
   const ch = getCharacter(charId);
-  const line = ch.lines[action] || ch.lines.default || '……';
+  const line = ch.lines[action] || REACTION_DEFAULTS[action] || ch.lines.default || '……';
   return [String(line)];
 }
 

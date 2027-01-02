@@ -1080,7 +1080,7 @@ export function applyMonopolyBreak(g, pid, area) {
       + (investCut > 0 ? `／残店増資 −${investCut.toLocaleString()}G` : ''),
     'stock',
   );
-  return { broken: true, area, areaName, oldPrice, newPrice, investCut };
+  return { broken: true, area, areaName, oldPrice, newPrice, investCut, ownerId: pid };
 }
 
 /** 総資産が目標以上の生存プレイヤー */
@@ -4103,6 +4103,7 @@ export function applyChoice(g, choice) {
           fiveBuyShop: sq.label,
           fiveBuyMulti: multi,
           fiveBuyPlayerId: p.id,
+          fiveBuyPrevOwnerId: prevOwnerId,
           fiveBuyCoupon: usedCoupon,
           ...(monopolyBreak ? { monopolyBreak } : {}),
           ...(mono || {}),
@@ -4447,6 +4448,7 @@ export function applyChoice(g, choice) {
       fiveBuyShop: sq.label,
       fiveBuyMulti: multi,
       fiveBuyPlayerId: p.id,
+      fiveBuyPrevOwnerId: prevOwnerId,
       fiveBuyCoupon: false,
       anyShopBuy: true,
       ...(monopolyBreak ? { monopolyBreak } : {}),

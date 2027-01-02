@@ -58,6 +58,13 @@ describe('characters', () => {
     assert.equal(boardFrameIndex({ acting: true }), 0);
     assert.equal(cardPoseKey({ lucky: true }), 'joy');
     assert.equal(cardPoseKey({ acting: true }), 'idle');
+    assert.equal(poseForAction('fivebuy'), 'attack');
+    assert.equal(poseForAction('seize'), 'angry');
+    assert.equal(poseForAction('stocksell'), 'worried');
+    assert.equal(poseForAction('mgloss'), 'sad');
+    assert.equal(poseForAction('warp'), 'surprised');
+    assert.ok(LINE_ACTIONS.length >= 28);
+    assert.equal(characterLine('mira', 'invest'), 'このお店、もっと強くするよ');
   });
 
   it('prevents duplicate picks and falls back to a free character', () => {
