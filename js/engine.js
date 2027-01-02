@@ -30,14 +30,16 @@ import {
   takeScratchSideEffects,
 } from './eventTable.js';
 import { EVENT_NPC_KINDS } from './eventNpc.js';
-import { normalizeLobbyCharacters } from './characters.js';
+import { normalizeLobbyCharacters, sanitizeCharLines } from './characters.js';
 export {
   CHARACTERS,
   getCharacter,
   characterLine,
   characterLinesFor,
+  characterLineFromStore,
   defaultCharacterLines,
   setCharacterLineOverrides,
+  sanitizeCharLines,
   LINE_ACTIONS,
   normalizeCharacterId,
   normalizeLobbyCharacters,
@@ -806,6 +808,7 @@ export function createGame({
       name: pl.name || PLAYER_NAMES_DEFAULT[i] || `P${i + 1}`,
       color: pl.color,
       characterId: pl.characterId,
+      charLines: pl.isCPU ? {} : sanitizeCharLines(pl.charLines),
       isCPU,
       personality,
       cpuDifficulty: isCPU
@@ -1940,6 +1943,7 @@ export function restoreState(data) {
       ...p,
       color: normalized[i].color,
       characterId: normalized[i].characterId,
+      charLines: p.isCPU ? {} : sanitizeCharLines(p.charLines),
     }));
   }
   // 店の増資・価格を数値として正規化（欠損で NaN 増資にならないように）
@@ -2364,6 +2368,17 @@ function resolvePotionPick(g, p, pending, choice) {
     };
   }
   return finalizePotionPick(g, pending);
+}
+
+/**
+ * ランダム転移の行き先。
+ * 空島のように小島の転移マスがあるマップはそこへ、
+ * 削削パンダのように転移マスが無いマップは今いるマス以外へ飛ばす。
+ */
+function randomWarpDestinations(g, fromId) {
+  const islandWarps = (g.map || []).filter((n) => n.type === 'warp' && !isMainlandNode(g, n.id));
+  if (islandWarps.length) return islandWarps;
+  return (g.map || []).filter((n) => n && n.id !== fromId && n.type !== 'junction');
 }
 
 /** 本島＝銀行からワープなしで到達できる連結成分 */
@@ -2851,8 +2866,7 @@ function resolveLanding(g, p, { passedBank, fromWarp = false } = {}) {
       finishLanding(g, p);
       return;
     }
-    // 小島（本島以外）の転移マスへランダム転移
-    const pool = g.map.filter((n) => n.type === 'warp' && !isMainlandNode(g, n.id));
+    const pool = randomWarpDestinations(g, p.pos);
     if (!pool.length) {
       addLog(g, `${p.name} のランダム転移先がない…`, 'system');
       finishLanding(g, p);

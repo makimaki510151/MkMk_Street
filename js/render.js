@@ -1777,7 +1777,10 @@ export function shopTooltip(g, sq) {
     return `${sq.label} — 止まると${dest ? `「${dest.label}」へ` : ''}ワープ`;
   }
   if (sq.type === 'warp_random') {
-    return `${sq.label} — 止まると小島のいずれかの転移マスへランダム転移`;
+    const islandWarps = (g.map || []).some((n) => n.type === 'warp');
+    return islandWarps
+      ? `${sq.label} — 止まると小島のいずれかの転移マスへランダム転移`
+      : `${sq.label} — 止まると盤上のどこかへランダム転移`;
   }
   if (sq.type === 'shaft') {
     if (sq.oneWayOut) {

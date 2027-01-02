@@ -4,6 +4,8 @@ import {
   CHARACTERS,
   characterLine,
   characterLinesFor,
+  characterLineFromStore,
+  sanitizeCharLines,
   setCharacterLineOverrides,
   normalizeCharacterId,
   normalizeLobbyCharacters,
@@ -94,6 +96,19 @@ describe('characters', () => {
     setCharacterLineOverrides({});
   });
 
+  it('uses each owner store instead of the shared override table', () => {
+    setCharacterLineOverrides({ mira: { roll: ['ホストのセリフ'] } });
+    const guestStore = sanitizeCharLines({
+      mira: { roll: ['ゲストのセリフ', ''] },
+      nope: { roll: ['無効'] },
+    });
+    assert.deepEqual(guestStore.mira.roll, ['ゲストのセリフ']);
+    assert.equal(guestStore.nope, undefined);
+    assert.equal(characterLineFromStore(guestStore, 'mira', 'roll'), 'ゲストのセリフ');
+    assert.equal(characterLine('mira', 'roll'), 'ホストのセリフ');
+    setCharacterLineOverrides({});
+  });
+
   it('createGame stores unique characterId and restore keeps it', () => {
     const g = createGame({
       players: [
@@ -107,5 +122,19 @@ describe('characters', () => {
     const snap = restoreState(serializeState(g));
     assert.equal(snap.players[0].characterId, 'shion');
     assert.equal(snap.players[1].characterId, g.players[1].characterId);
+  });
+
+  it('createGame keeps each player line store and drops it for CPU', () => {
+    const g = createGame({
+      players: [
+        { name: 'A', characterId: 'mira', charLines: { mira: { roll: ['Aの出目'] } } },
+        { name: 'B', characterId: 'haku', isCPU: true, charLines: { haku: { roll: ['CPUには残さない'] } } },
+      ],
+      seed: 2,
+    });
+    assert.deepEqual(g.players[0].charLines.mira.roll, ['Aの出目']);
+    assert.deepEqual(g.players[1].charLines, {});
+    const snap = restoreState(serializeState(g));
+    assert.deepEqual(snap.players[0].charLines.mira.roll, ['Aの出目']);
   });
 });

@@ -388,6 +388,45 @@ export function characterLine(charId, action, custom) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+const LINE_TEXT_MAX = 40;
+
+/** 送受信・保存用にセリフ表を整える。不正な値は捨てる。 */
+export function sanitizeCharLines(data) {
+  const clean = {};
+  if (!data || typeof data !== 'object') return clean;
+  const actionIds = new Set(LINE_ACTIONS.map((a) => a.id));
+  for (const ch of CHARACTERS) {
+    const src = data[ch.id];
+    if (!src || typeof src !== 'object') continue;
+    const next = {};
+    for (const act of actionIds) {
+      const list = Array.isArray(src[act])
+        ? src[act].map((s) => String(s || '').trim().slice(0, LINE_TEXT_MAX)).filter(Boolean).slice(0, 8)
+        : [];
+      if (list.length) next[act] = list;
+    }
+    if (Object.keys(next).length) clean[ch.id] = next;
+  }
+  return clean;
+}
+
+/** そのプレイヤーが持つセリフ表から、条件の候補を返す。無ければ初期セリフ。 */
+export function characterLinesFromStore(store, charId, action) {
+  const custom = store?.[charId]?.[action];
+  if (Array.isArray(custom)) {
+    const cleaned = custom.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8);
+    if (cleaned.length) return cleaned;
+  }
+  return defaultCharacterLines(charId, action);
+}
+
+export function characterLineFromStore(store, charId, action, custom) {
+  if (custom) return String(custom);
+  const list = characterLinesFromStore(store, charId, action);
+  if (!list.length) return '……';
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 /**
  * @param {string|null|undefined} id
  * @param {number} [index=0]
