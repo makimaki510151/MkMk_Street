@@ -3361,6 +3361,17 @@ button.pc-flag.peek-on {
   vertical-align: middle;
 }
 #invest-amount-panel { margin-top: 0.55rem; }
+.invest-amount-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+.invest-amount-row .field { flex: 1; margin: 0; }
+.invest-amount-row #m-inv-max {
+  flex: 0 0 auto;
+  min-height: 2.1rem;
+  white-space: nowrap;
+}
 .scratch-followup {
   padding: 0.45rem 0.5rem;
   margin-bottom: 0.15rem;
