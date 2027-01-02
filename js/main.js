@@ -21,6 +21,10 @@ import {
   currentPlayer,
   getPlayerAssets,
   buildGameResults,
+  startAbortVote,
+  castAbortVote,
+  abortVoteParticipants,
+  abortVoteNeeded,
   formatGameResultsExport,
   gameResultsExportToText,
   gameResultsExportToCsv,
@@ -3903,6 +3907,68 @@ function handleHostNudge(fromPeer, data) {
   });
 }
 
+function abortVoteActorId() {
+  if (!app.game) return null;
+  if (app.mode === 'local') {
+    const humans = abortVoteParticipants(app.game);
+    return humans[0]?.id ?? null;
+  }
+  const me = app.game.players[app.localSeat];
+  if (!me || me.isCPU || me.bankrupt) return null;
+  return me.id;
+}
+
+function abortVoteError(err) {
+  if (err === 'vote_open') return 'すでに中断投票中です';
+  if (err === 'no_vote') return '中断投票は始まっていません';
+  if (err === 'already_voted') return 'すでに投票済みです';
+  if (err === 'not_voter') return '中断投票に参加できません';
+  if (err === 'gameover') return '試合はすでに終わっています';
+  return err || '投票できません';
+}
+
+function renderAbortVote(g) {
+  const btn = $('#btn-abort-vote');
+  const panel = $('#abort-vote');
+  if (!btn || !panel) return;
+  const voters = abortVoteParticipants(g);
+  const me = abortVoteActorId();
+  const canStart = g.phase !== 'gameover' && !g.abortVote && me != null;
+  btn.hidden = !canStart && !(app.mode === 'local' && voters.length && g.phase !== 'gameover' && !g.abortVote);
+  if (app.mode === 'local') btn.hidden = !(g.phase !== 'gameover' && !g.abortVote && voters.length);
+  btn.disabled = !canStart && app.mode !== 'local';
+  if (app.mode === 'local') btn.disabled = !(g.phase !== 'gameover' && !g.abortVote && voters.length);
+
+  if (!g.abortVote || g.phase === 'gameover') {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const need = abortVoteNeeded(g);
+  const yes = g.abortVote.yes || [];
+  const no = g.abortVote.no || [];
+  $('#abort-vote-status').textContent = `賛成 ${yes.length} ／ 必要 ${need} 票（参加者 ${voters.length} 人）`;
+  $('#abort-vote-list').innerHTML = voters.map((p) => {
+    const state = yes.includes(p.id) ? '賛成' : (no.includes(p.id) ? '反対' : '未投票');
+    return `<div class="abort-vote-row" style="--pc:${p.color}"><span>${escapeHtml(p.name)}</span><strong>${state}</strong></div>`;
+  }).join('');
+  const actions = $('#abort-vote-actions');
+  const pendingVoters = voters.filter((p) => !yes.includes(p.id) && !no.includes(p.id));
+  const localPending = app.mode === 'local'
+    ? pendingVoters
+    : pendingVoters.filter((p) => p.id === app.localSeat);
+  actions.innerHTML = localPending.map((p) => `
+    <button type="button" class="btn primary" data-abort-yes="${p.id}">${app.mode === 'local' ? `${escapeHtml(p.name)} が賛成` : '賛成'}</button>
+    <button type="button" class="btn" data-abort-no="${p.id}">${app.mode === 'local' ? `${escapeHtml(p.name)} が反対` : '反対'}</button>
+  `).join('') || '<p class="hint">ほかの参加者の投票を待っています</p>';
+  actions.querySelectorAll('[data-abort-yes]').forEach((el) => {
+    el.onclick = () => sendAction({ type: 'abort_vote_cast', playerId: Number(el.dataset.abortYes), agree: true });
+  });
+  actions.querySelectorAll('[data-abort-no]').forEach((el) => {
+    el.onclick = () => sendAction({ type: 'abort_vote_cast', playerId: Number(el.dataset.abortNo), agree: false });
+  });
+}
+
 function bindGameControls() {
   $('#btn-roll').onclick = () => {
     if (app.busy) return;
@@ -3913,6 +3979,14 @@ function bindGameControls() {
     if (app.busy) return;
     audio.sfx.click();
     sendAction({ type: 'trade_open' });
+  });
+  $('#btn-abort-vote')?.addEventListener('click', () => {
+    if (!app.game || app.game.phase === 'gameover' || app.game.abortVote) return;
+    const pid = abortVoteActorId();
+    if (pid == null) return toast('中断投票に参加できません');
+    if (!confirm('中断投票を始めますか？ 参加者より1人少ない賛成で可決し、そこまでの結果を記録します。')) return;
+    audio.sfx.click();
+    sendAction({ type: 'abort_vote_start', playerId: pid });
   });
   $('#btn-end-choice').onclick = () => {
     hideModal();
@@ -4412,7 +4486,7 @@ function flushEventFlashImmediate({ remote = false } = {}) {
 
 function sendAction(action) {
   // スクラッチ／お祝い等の能動選択は告知中でも受け付ける
-  if (action.type === 'choice') {
+  if (action.type === 'choice' || action.type === 'abort_vote_start' || action.type === 'abort_vote_cast') {
     flushEventFlashImmediate();
     // ゲスト局所flushだけだとホストの料金確認が残って止まる
     if (app.mode === 'guest') requestHostEventFlashFlush();
@@ -4433,10 +4507,33 @@ function sendAction(action) {
 
 async function applyLocalAction(action) {
   if (!app.game) return;
-  if (action.type === 'choice') {
+  if (action.type === 'choice' || action.type === 'abort_vote_start' || action.type === 'abort_vote_cast') {
     flushEventFlashImmediate();
     app.busy = false;
   } else if (app.busy || isEventUiBlocking()) {
+    return;
+  }
+
+  if (app.game.abortVote && action.type !== 'abort_vote_start' && action.type !== 'abort_vote_cast') {
+    return toast('中断投票のあいだは操作できません');
+  }
+
+  if (action.type === 'abort_vote_start' || action.type === 'abort_vote_cast') {
+    const pid = action.playerId ?? abortVoteActorId();
+    if (app.mode === 'local') {
+      const pl = app.game.players[pid];
+      if (!pl || pl.isCPU || pl.bankrupt) return;
+    } else if (pid !== app.localSeat) {
+      return toast('自分の票だけ出せます');
+    }
+    const result = action.type === 'abort_vote_start'
+      ? startAbortVote(app.game, pid)
+      : castAbortVote(app.game, pid, !!action.agree);
+    if (!result.ok) return toast(abortVoteError(result.error));
+    if (result.state) commitGameState(result.state);
+    syncState();
+    refreshGameUI();
+    if (app.game.phase !== 'gameover' && !app.game.abortVote) scheduleCpu();
     return;
   }
 
@@ -6276,7 +6373,7 @@ async function handleHostAction(from, data) {
   if (seat < 0) return;
 
   // お祝い／スクラッチ等の能動選択は告知UIより優先
-  if (action?.type === 'choice') {
+  if (action?.type === 'choice' || action?.type === 'abort_vote_start' || action?.type === 'abort_vote_cast') {
     flushEventFlashImmediate();
     app.busy = false;
   } else if (app.busy || isEventUiBlocking()) {
@@ -6304,6 +6401,26 @@ async function handleHostAction(from, data) {
         return;
       }
     }
+  }
+
+  if (app.game.abortVote && action.type !== 'abort_vote_cast' && action.type !== 'abort_vote_start') {
+    app.net.sendTo(from, { type: 'reject', reason: '中断投票のあいだは操作できません' });
+    return;
+  }
+
+  if (action.type === 'abort_vote_start' || action.type === 'abort_vote_cast') {
+    const result = action.type === 'abort_vote_start'
+      ? startAbortVote(app.game, seat)
+      : castAbortVote(app.game, seat, !!action.agree);
+    if (!result.ok) {
+      app.net.sendTo(from, { type: 'reject', reason: abortVoteError(result.error) });
+      return;
+    }
+    if (result.state) commitGameState(result.state);
+    syncState();
+    refreshGameUI();
+    if (app.game.phase !== 'gameover' && !app.game.abortVote) scheduleCpu();
+    return;
   }
 
   if (action.type === 'roll') {
@@ -6510,6 +6627,7 @@ function scheduleCpu() {
   // イベント確認中は次のNPCを絶対に動かさない
   if (isEventUiBlocking()) return;
   if (!app.game || app.game.phase === 'gameover' || app.busy) return;
+  if (app.game.abortVote) return;
   if (app.mode === 'guest') return;
   const cur = currentPlayer(app.game);
   const pend = app.game.pending;
@@ -6892,7 +7010,7 @@ function refreshGameUI() {
     app.eventFlashHoldingBusy = false;
   }
   const eventBlocked = isEventUiBlocking();
-  const canRoll = !app.busy && !eventBlocked && g.phase === 'await_roll' && humanTurn && !cur?.resting;
+  const canRoll = !app.busy && !eventBlocked && !g.abortVote && g.phase === 'await_roll' && humanTurn && !cur?.resting;
   $('#btn-roll').disabled = !canRoll;
   const tradeBtn = $('#btn-trade');
   if (tradeBtn) {
@@ -6967,6 +7085,7 @@ function refreshGameUI() {
   maybeSpeakTurnLine();
   maybeSpeakBankrupt(g);
   updateNudgeButton();
+  renderAbortVote(g);
   // ログ再フラッシュでホスト／次手番が止まるのを防ぐ
   if (reconcileStaleEventFlash(g)) {
     const canRollNow = !app.busy && !isEventUiBlocking()
@@ -9951,17 +10070,21 @@ function showWinner(g) {
   const w = results.winnerId != null ? g.players[results.winnerId] : null;
   const overlay = $('#winner');
   overlay.hidden = false;
-  $('#winner-name').textContent = w ? `${w.name} の勝ち！` : 'ゲーム終了';
+  $('#winner-name').textContent = g.endedByAbort
+    ? '中断しました'
+    : (w ? `${w.name} の勝ち！` : 'ゲーム終了');
   $('#winner-name').style.color = w?.color || 'var(--accent-strong)';
   const winAssets = w ? getPlayerAssets(g, w) : { total: 0 };
-  $('#winner-sub').textContent = w
-    ? `総資産 ${winAssets.total.toLocaleString()}G ／ 目標 ${Number(results.goal).toLocaleString()}G ／ ${results.turn}ターン`
-    : `目標 ${Number(results.goal).toLocaleString()}G ／ ${results.turn}ターン`;
+  $('#winner-sub').textContent = g.endedByAbort
+    ? `途中結果を記録しました ／ ${results.turn}ターン${w ? ` ／ 首位 ${w.name}` : ''}`
+    : (w
+      ? `総資産 ${winAssets.total.toLocaleString()}G ／ 目標 ${Number(results.goal).toLocaleString()}G ／ ${results.turn}ターン`
+      : `目標 ${Number(results.goal).toLocaleString()}G ／ ${results.turn}ターン`);
   renderResultsBody(results);
   bindResultsExportActions(buildResultsExportPayload(g, results));
   $('#btn-again').onclick = () => location.reload();
   audio.sfx.win();
-  if (!app.spokenWin && app.mode !== 'guest') {
+  if (!app.spokenWin && app.mode !== 'guest' && !g.endedByAbort) {
     app.spokenWin = true;
     speakPlayer(results.winnerId != null ? g.players[results.winnerId] : null, 'win');
   }

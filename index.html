@@ -157,6 +157,7 @@
           <li>昇進賞金はレベルごとに全員同額（高いほど増えます）。</li>
           <li>総資産が目標以上なら、<strong>銀行に止まる／通過する</strong>と勝利。昇進賞金だけで初めて目標に達した場合は、いったん出てから再通過が必要です。</li>
           <li>開始前に<strong>破産人数で決着</strong>を選べます（既定は1人）。指定人数が破産した時点で、生存者の総資産が多い人が勝ちます。</li>
+          <li>試合中は<strong>中断投票</strong>を出せます。破産していない参加者より1人少ない賛成で可決し、そこまでの結果を記録します。</li>
           <li>誰かが目標に達するとBGMが変わります。終了後は順位・統計・アワードを表示／エクスポートできます。タイトルの<strong>試合結果</strong>から保存したJSONをあとから表示できます。</li>
         </ul>
       </section>
@@ -494,6 +495,7 @@
           <button class="btn primary" id="btn-roll">サイコロを振る</button>
         </div>
         <button type="button" class="btn" id="btn-trade" hidden title="自分のターンに物件の交換を持ちかける">物件取引</button>
+        <button type="button" class="btn" id="btn-abort-vote" hidden title="参加者より1人少ない賛成で試合を中断する">中断投票</button>
         <div id="wait-hint" hidden></div>
         <button type="button" class="btn nudge" id="btn-nudge" hidden title="止まっているプレイヤーに催促SEを送る">催促する</button>
       </div>
@@ -541,6 +543,16 @@
     </div>
   </div>
   <button type="button" id="btn-modal-restore" hidden>選択を再表示</button>
+
+  <div id="abort-vote" class="abort-vote" hidden>
+    <div class="abort-vote-card">
+      <p class="results-kicker">中断投票</p>
+      <h2>試合を中断しますか？</h2>
+      <p id="abort-vote-status" class="hint"></p>
+      <div id="abort-vote-list" class="abort-vote-list"></div>
+      <div class="modal-actions" id="abort-vote-actions"></div>
+    </div>
+  </div>
 
   <div id="winner" hidden>
     <div class="results-panel">

@@ -1869,6 +1869,36 @@ button.pc-flag.peek-on {
     white-space: normal;
   }
 }
+.abort-vote {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(8, 10, 16, 0.72);
+}
+.abort-vote[hidden] { display: none !important; }
+.abort-vote-card {
+  width: min(420px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.05rem 0.9rem;
+  display: grid;
+  gap: 0.45rem;
+}
+.abort-vote-card h2 { margin: 0; font-size: 1.15rem; }
+.abort-vote-list { display: grid; gap: 0.28rem; }
+.abort-vote-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.28rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.03);
+  border-left: 2px solid var(--pc, var(--accent));
+}
 .invest-half-banner {
   font-family: var(--display);
   font-weight: 800;
