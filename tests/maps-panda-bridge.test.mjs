@@ -27,6 +27,29 @@ describe('scratch_panda map', () => {
     assert.ok(scratches.length >= 8);
   });
 
+  it('random warp landing moves to another square on the board', () => {
+    const seen = new Set();
+    for (let seed = 1; seed <= 24; seed += 1) {
+      const g = createGame({
+        players: [{ name: 'A' }, { name: 'B' }],
+        seed,
+        mapId: 'scratch_panda',
+      });
+      const warp = g.map.find((n) => n.type === 'warp_random');
+      assert.ok(warp);
+      g.players[0].pos = warp.id;
+      g.players[0].prevPos = null;
+      g.phase = 'moving';
+      g.move = { stepsLeft: 0, path: [warp.id], passedBank: false, startPos: g.startId };
+      const result = advanceMove(g);
+      assert.equal(result.ok, true);
+      assert.notEqual(g.players[0].pos, warp.id, 'should leave the random warp square');
+      assert.ok(g.map.some((n) => n.id === g.players[0].pos));
+      seen.add(g.players[0].pos);
+    }
+    assert.ok(seen.size >= 3, `expected several destinations, got ${[...seen]}`);
+  });
+
   it('nudge landing triggers a nudge-square event log', () => {
     const g = createGame({
       players: [{ name: 'A' }, { name: 'B' }],

@@ -49,6 +49,8 @@ import {
   characterLinesFor,
   defaultCharacterLines,
   setCharacterLineOverrides,
+  sanitizeCharLines,
+  characterLineFromStore,
   LINE_ACTIONS,
   normalizeCharacterId,
   normalizeLobbyCharacters,
@@ -282,15 +284,14 @@ function loadCharLineStore() {
 }
 
 function saveCharLineStore(data) {
+  const sanitized = sanitizeCharLines(data);
   const clean = {};
   for (const ch of CHARACTERS) {
-    const src = data?.[ch.id];
-    if (!src || typeof src !== 'object') continue;
+    const src = sanitized[ch.id];
+    if (!src) continue;
     const next = {};
     for (const act of LINE_ACTIONS) {
-      const list = Array.isArray(src[act.id])
-        ? src[act.id].map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8)
-        : [];
+      const list = Array.isArray(src[act.id]) ? src[act.id] : [];
       const defaults = defaultCharacterLines(ch.id, act.id);
       if (!list.length) continue;
       if (list.length === 1 && list[0] === defaults[0]) continue;
@@ -301,6 +302,20 @@ function saveCharLineStore(data) {
   try { localStorage.setItem(CHAR_LINES_KEY, JSON.stringify(clean)); } catch (_) { /* ignore */ }
   setCharacterLineOverrides(clean);
   return clean;
+}
+
+function localCharLines() {
+  return sanitizeCharLines(loadCharLineStore());
+}
+
+function lineStoreForPlayer(p) {
+  if (!p || p.isCPU) return null;
+  if (app.mode === 'local') return localCharLines();
+  if (p.charLines && typeof p.charLines === 'object' && Object.keys(p.charLines).length) {
+    return p.charLines;
+  }
+  if (p.id === app.localSeat || p.peerId === app.net?.peerId) return localCharLines();
+  return p.charLines || null;
 }
 
 function renderCharLinesScreen() {
@@ -468,7 +483,15 @@ function reclaimOrPushLobbyPlayer(from, data) {
     const color = normalizePlayerColor(data.color || prev.color, idx, others);
     const charOthers = app.lobbyPlayers.filter((_, i) => i !== idx).map((p) => p.characterId);
     const characterId = normalizeCharacterId(data.characterId || prev.characterId, idx, charOthers);
-    app.lobbyPlayers[idx] = { ...prev, peerId, name, color, characterId, isCPU: false };
+    app.lobbyPlayers[idx] = {
+      ...prev,
+      peerId,
+      name,
+      color,
+      characterId,
+      charLines: sanitizeCharLines(data.charLines || prev.charLines),
+      isCPU: false,
+    };
     return { reclaimed: true, index: idx };
   }
   if (app.lobbyPlayers.length >= 4) return { full: true };
@@ -479,6 +502,7 @@ function reclaimOrPushLobbyPlayer(from, data) {
     name,
     color: normalizePlayerColor(data.color, i, used),
     characterId: normalizeCharacterId(data.characterId, i, app.lobbyPlayers.map((p) => p.characterId)),
+    charLines: sanitizeCharLines(data.charLines),
   });
   return { reclaimed: false, index: i };
 }
@@ -985,6 +1009,7 @@ async function attemptGuestReconnect({ room, name } = {}) {
       version: APP_VERSION,
       color: app.lobbyColor,
       characterId: CHARACTERS[0].id,
+      charLines: localCharLines(),
       rejoinSeat: rejoin?.seat ?? app.localSeat,
     });
     if (!sent) throw new Error('ホストへ送れませんでした');
@@ -1614,7 +1639,9 @@ function readSeatEditors() {
 function speakPlayer(p, action, custom) {
   if (!p) return;
   if (p.bankrupt && action !== 'bankrupt') return;
-  const text = characterLine(p.characterId, action, custom);
+  const text = custom
+    ? String(custom)
+    : characterLineFromStore(lineStoreForPlayer(p), p.characterId, action);
   app.renderer?.showSpeech?.(p.id, text);
   noteCharPose(p.id, action);
   if (app.mode === 'host' && app.net) {
@@ -1885,6 +1912,8 @@ async function openLobby(role, prefill = {}) {
           peerId: info.peerId,
           name,
           color: normalizePlayerColor(app.lobbyColor, 0, []),
+          characterId: CHARACTERS[0].id,
+          charLines: localCharLines(),
           isHost: true,
         }];
         renderLobbyPlayers();
@@ -1901,6 +1930,7 @@ async function openLobby(role, prefill = {}) {
           version: APP_VERSION,
           color: app.lobbyColor,
           characterId: CHARACTERS[0].id,
+          charLines: localCharLines(),
           rejoinSeat: rejoinSeat?.seat,
         });
       }
@@ -2013,6 +2043,7 @@ function handleNetEvent({ from, data }) {
           // 存在しない／重複色なら未使用パレット色へ
           const others = app.game.players.filter((_, i) => i !== seat).map((p) => p.color);
           pl.color = normalizePlayerColor(pl.color, seat, others);
+          if (data.charLines) pl.charLines = sanitizeCharLines(data.charLines);
           app.game.logs.unshift({ text: `${pl.name} が再接続`, kind: 'system', t: Date.now() });
           if (app.game.logs.length > 80) app.game.logs.length = 80;
           app.net.sendTo(from, {

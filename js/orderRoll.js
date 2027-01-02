@@ -72,6 +72,7 @@ export function snapshotOrderRollPlayers(players = []) {
     name: p.name,
     color: p.color,
     characterId: p.characterId,
+    charLines: p.charLines && typeof p.charLines === 'object' ? p.charLines : {},
     isCPU: !!p.isCPU,
     disconnected: !!p.disconnected,
   }));
@@ -92,6 +93,7 @@ export function gamePlayersInOrder(players = [], finalOrder = []) {
       name: p.name,
       color: p.color,
       characterId: p.characterId,
+      charLines: p.charLines && typeof p.charLines === 'object' ? p.charLines : {},
       isCPU: !!p.isCPU,
     }));
 }

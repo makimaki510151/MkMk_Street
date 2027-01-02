@@ -1669,7 +1669,13 @@ button.pc-flag.peek-on {
   gap: 0.32rem;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+#lobby-char-picker .char-chip .char-sprite {
+  width: 52px;
+  height: 52px;
 }
 .lobby-main .field {
   margin: 0;
@@ -1695,11 +1701,13 @@ button.pc-flag.peek-on {
 }
 #lobby-players {
   flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
+  min-height: 5.6rem;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: grid;
   gap: 0.22rem;
   align-content: start;
+  -webkit-overflow-scrolling: touch;
 }
 #lobby-players .lobby-player {
   padding: 0.28rem 0.4rem;
@@ -1865,8 +1873,22 @@ button.pc-flag.peek-on {
     padding-top: 0.2rem;
     z-index: 1;
   }
+  #lobby-char-picker .char-chip .char-sprite {
+    width: 44px;
+    height: 44px;
+  }
   .cpu-diff-picker .cpu-diff-hint {
     white-space: normal;
+  }
+}
+@media (max-height: 760px) {
+  #lobby-char-picker .char-chip .char-sprite {
+    width: 40px;
+    height: 40px;
+  }
+  .lobby-guest-map .map-preview-canvas,
+  .map-preview-lobby .map-preview-canvas {
+    max-height: min(16vh, 110px);
   }
 }
 .invest-half-banner {

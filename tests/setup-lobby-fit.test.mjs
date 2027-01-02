@@ -23,6 +23,8 @@ describe('setup/lobby fit without page scroll', () => {
     assert.match(css, /\.setup-rules-row\s*\{[^}]*grid-template-columns/s);
     assert.match(css, /\.lobby-layout\s*\{[^}]*grid-template-columns/s);
     assert.match(css, /\.lobby-map-layout\s*\{[^}]*grid-template-columns/s);
+    assert.match(css, /#lobby-players\s*\{[^}]*overflow-y:\s*auto/s);
+    assert.match(css, /\.lobby-main\s*\{[^}]*overflow-y:\s*auto/s);
   });
 
   it('keeps chip option descriptions out of the chip body to save height', () => {
