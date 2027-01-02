@@ -9157,6 +9157,7 @@ function showChoiceModal(g) {
     const short = Math.max(0, target - (p?.cash || 0));
     const reasonLabel = {
       toll: '買い物料の支払い後',
+      event: 'イベントの支払い後',
       five_buy: '5倍買いのため',
       any_shop_buy: '指名買収のため',
       vacant_shop_buy: '空き店の倍額購入のため',
@@ -9189,7 +9190,10 @@ function showChoiceModal(g) {
       </div>`;
     }).join('');
     const canContinue = (p?.cash || 0) >= target;
-    const mustPay = pend.resume?.type === 'after_toll' || pend.reason === 'toll';
+    const mustPay = pend.resume?.type === 'after_toll'
+      || pend.resume?.type === 'after_event'
+      || pend.reason === 'toll'
+      || pend.reason === 'event';
     const canExec = canContinue && pend.resume && ['five_buy', 'any_shop_buy', 'vacant_shop_buy', 'buy_shop', 'invest'].includes(pend.resume.type);
     const execLabel = {
       five_buy: '調達完了 — 5倍買いする',
@@ -9204,7 +9208,7 @@ function showChoiceModal(g) {
         ／ 目標 <strong>${target.toLocaleString()}G</strong>
         ${short > 0 ? `（あと ${short.toLocaleString()}G）` : '（達成）'}</p>
       <p class="hint">自動では売りません。株や物件を自分で選んで売却してください。自分のターン内でエリアごとに${STOCK_SELL_PRESSURE_MIN}枚売るごとに売却後の株価が下がります（次の自分の番で累計リセット）。${
-        mustPay && !canContinue ? ' 買い物料不足のときは調達か破産が必要です。' : ''
+        mustPay && !canContinue ? ' 不足分を払うまで調達か破産が必要です。' : ''
       }</p>
       <div class="raise-section"><h4>株</h4>${stockRows || '<p class="hint">売却できる株がありません</p>'}</div>
       <div class="raise-section"><h4>物件（半額売却）</h4>${shopRows || '<p class="hint">売却できる物件がありません</p>'}</div>
