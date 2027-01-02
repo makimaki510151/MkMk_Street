@@ -1080,6 +1080,16 @@ body.your-turn #btn-roll:not(:disabled) {
   min-width: 0;
 }
 .pc-body { min-width: 0; }
+.char-sprite {
+  display: inline-block;
+  flex: 0 0 auto;
+  background-image: var(--sheet);
+  background-repeat: no-repeat;
+  background-size: 500% 300%;
+  background-position: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
 .pc-char {
   position: absolute;
   right: 0.12rem;
@@ -1087,10 +1097,6 @@ body.your-turn #btn-roll:not(:disabled) {
   width: 4.9rem;
   height: calc(100% - 0.28rem);
   max-height: 6.6rem;
-  object-fit: contain;
-  object-position: center bottom;
-  pointer-events: none;
-  user-select: none;
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
 }
 .player-card.bust .pc-char {
@@ -1498,14 +1504,12 @@ button.pc-flag.peek-on {
   padding: 0.1rem 0.28rem 0.1rem 0.1rem;
   cursor: pointer;
 }
-.char-chip img {
-  width: 28px;
+.char-chip .char-sprite {
+  width: 36px;
   height: 36px;
-  object-fit: contain;
-  object-position: bottom;
 }
-.char-picker-lg .char-chip img {
-  width: 64px;
+.char-picker-lg .char-chip .char-sprite {
+  width: 84px;
   height: 84px;
 }
 .char-picker-lg .char-chip span { font-size: 0.82rem; }
@@ -1525,8 +1529,8 @@ button.pc-flag.peek-on {
   padding: 0.14rem 0.08rem 0.12rem;
   min-width: 0;
 }
-#setup-char-palette .char-chip img {
-  width: 52px;
+#setup-char-palette .char-chip .char-sprite {
+  width: 68px;
   height: 68px;
 }
 #setup-char-palette .char-chip span {
@@ -1547,7 +1551,7 @@ button.pc-flag.peek-on {
   padding: 0.08rem 0.2rem;
   cursor: pointer;
 }
-.seat-pick img { width: 22px; height: 28px; object-fit: contain; }
+.seat-pick .char-sprite { width: 28px; height: 28px; }
 .seat-row.seat-picked,
 .lobby-player.picked { outline: 1px solid #ffe08a; border-radius: 8px; }
 .shared-pickers {
@@ -1841,8 +1845,8 @@ button.pc-flag.peek-on {
   #setup-char-palette {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
-  #setup-char-palette .char-chip img {
-    width: 40px;
+  #setup-char-palette .char-chip .char-sprite {
+    width: 52px;
     height: 52px;
   }
   .seat-editors-compact .seat-row {

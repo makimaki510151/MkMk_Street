@@ -1,6 +1,7 @@
 /**
  * コマキャラクターカタログ。
- * 追加時は CHARACTERS に1件足し、sprite と lines を用意する。
+ * 追加時は CHARACTERS に1件足し、sprite（5×3の差分シート）と lines を用意する。
+ * シートのコマ割りは charSprites.js の共通テンプレに合わせる。
  * 席数よりカタログが少ない場合のみ、末尾から再利用する。
  */
 export const CHARACTERS = [

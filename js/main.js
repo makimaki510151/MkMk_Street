@@ -104,6 +104,12 @@ import {
 } from './eventTable.js';
 import { createNet } from './net.js';
 import { createRenderer, shopTooltip } from './render.js';
+import {
+  applySpriteFrame,
+  cardPoseKey,
+  poseForAction,
+  spriteMarkup,
+} from './charSprites.js';
 import { createAudio } from './audio.js';
 import { APP_VERSION } from './version.js';
 import { PATCH_NOTES } from './patchNotes.js';
@@ -307,7 +313,7 @@ function renderCharLinesScreen() {
   const pick = app.charLinesPick;
   picker.innerHTML = CHARACTERS.map((c) => `
     <button type="button" class="char-chip${c.id === pick ? ' on' : ''}" data-char="${c.id}" title="${c.name}">
-      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+      ${spriteMarkup(c.sprite, escapeHtml(c.name))}<span>${c.name}</span>
     </button>
   `).join('');
   picker.querySelectorAll('.char-chip').forEach((btn) => {
@@ -755,7 +761,7 @@ function refreshLobbyCharPicker() {
     const mine = c.id === selected;
     const blocked = taken.includes(c.id) && !mine;
     return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
-      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+      ${spriteMarkup(c.sprite, escapeHtml(c.name))}<span>${c.name}</span>
     </button>`;
   }).join('');
   box.querySelectorAll('.char-chip').forEach((btn) => {
@@ -1493,7 +1499,7 @@ function renderSeatEditors(count) {
       <label class="seat-on"><input type="checkbox" data-on="${i}" ${i < count ? 'checked' : ''}/> 参加</label>
       <button type="button" class="seat-pick" data-seat-pick="${i}" title="この席の色とキャラ">
         <span class="seat-swatch" data-seat-swatch="${i}"></span>
-        <img data-seat-face="${i}" alt="" />
+        <span class="char-sprite" data-seat-face="${i}" role="img" aria-hidden="true"></span>
       </button>
     `;
     box.appendChild(row);
@@ -1532,8 +1538,8 @@ function renderSetupPalettes() {
     const face = row.querySelector(`[data-seat-face="${i}"]`);
     const ch = CHARACTERS.find((c) => c.id === row.dataset.char) || CHARACTERS[i % CHARACTERS.length];
     if (face) {
-      face.src = ch.sprite;
-      face.alt = ch.name;
+      applySpriteFrame(face, ch.sprite, 'idle');
+      face.setAttribute('aria-label', ch.name);
     }
   }
   const row = seatRow(seat);
@@ -1559,7 +1565,7 @@ function renderSetupPalettes() {
     const mine = c.id === selected;
     const blocked = takenChars.includes(c.id) && !mine;
     return `<button type="button" class="char-chip${mine ? ' on' : ''}" data-char="${c.id}" ${blocked ? 'disabled' : ''} title="${c.name}">
-      <img src="${c.sprite}" alt="${c.name}" /><span>${c.name}</span>
+      ${spriteMarkup(c.sprite, escapeHtml(c.name))}<span>${c.name}</span>
     </button>`;
   }).join('');
   charBox.querySelectorAll('.char-chip').forEach((btn) => {
@@ -1592,9 +1598,41 @@ function speakPlayer(p, action, custom) {
   if (p.bankrupt && action !== 'bankrupt') return;
   const text = characterLine(p.characterId, action, custom);
   app.renderer?.showSpeech?.(p.id, text);
+  noteCharPose(p.id, action);
   if (app.mode === 'host' && app.net) {
-    broadcastFx({ kind: 'speech', seat: p.id, text });
+    broadcastFx({ kind: 'speech', seat: p.id, text, action });
   }
+}
+
+function noteCharPose(pid, action) {
+  if (pid == null) return;
+  app.renderer?.setPose?.(pid, action);
+  app.charPoses = app.charPoses || {};
+  app.charPoseTimers = app.charPoseTimers || {};
+  app.charPoses[pid] = { key: poseForAction(action), until: performance.now() + 2400 };
+  paintPlayerCardPose(pid);
+  clearTimeout(app.charPoseTimers[pid]);
+  app.charPoseTimers[pid] = setTimeout(() => paintPlayerCardPose(pid), 2450);
+}
+
+function paintPlayerCardPose(pid) {
+  const g = app.game;
+  const p = g?.players?.[pid];
+  const card = document.querySelector(`#players-panel .player-card[data-pid="${pid}"]`);
+  const sprite = card?.querySelector('.pc-char');
+  if (!p || !sprite) return;
+  const ch = getCharacter(p.characterId);
+  const timed = app.charPoses?.[pid];
+  const key = cardPoseKey({
+    now: performance.now(),
+    bankrupt: !!p.bankrupt,
+    resting: !!p.resting,
+    lucky: !!p.lucky,
+    acting: g.currentPlayerIdx === pid,
+    poseKey: timed?.key,
+    poseUntil: timed?.until,
+  });
+  applySpriteFrame(sprite, ch.sprite, key);
 }
 
 function speakBuyOrSkip(pend, choice) {
@@ -2158,6 +2196,7 @@ function playRemoteFx(data) {
   }
   if (data.kind === 'speech' && data.seat != null && data.text) {
     app.renderer?.showSpeech?.(data.seat, data.text);
+    if (data.action) noteCharPose(data.seat, data.action);
   }
   if (data.kind === 'eventNpcHold' && data.npcId != null && data.from != null) {
     app.renderer?.holdToken(data.npcId, data.from);
@@ -6642,7 +6681,15 @@ function refreshGameUI() {
           ${status ? `<div class="pc-status">${status}</div><div class="pc-status-detail" hidden></div>` : ''}
           ${p.bankrupt ? '<div class="pc-bust">破産</div>' : ''}
         </div>
-        <img class="pc-char" src="${escapeHtml(ch.sprite)}" alt="${escapeHtml(ch.name)}" draggable="false" />
+        ${spriteMarkup(ch.sprite, escapeHtml(ch.name), cardPoseKey({
+          now: performance.now(),
+          bankrupt: !!p.bankrupt,
+          resting: !!p.resting,
+          lucky: !!p.lucky,
+          acting: g.currentPlayerIdx === p.id,
+          poseKey: app.charPoses?.[p.id]?.key,
+          poseUntil: app.charPoses?.[p.id]?.until,
+        }), 'pc-char')}
       </div>
     `;
   }).join('');
