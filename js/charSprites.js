@@ -71,7 +71,6 @@ export function boardFrameIndex(opts = {}) {
   if (opts.poseUntil && opts.poseUntil > now && opts.poseKey) return frameIndex(opts.poseKey);
   if (opts.resting) return frameIndex('sad');
   if (opts.float) return walkFrameIndex(now, 4);
-  if (opts.acting) return frameIndex('thinking');
   return frameIndex('idle');
 }
 
@@ -81,7 +80,6 @@ export function cardPoseKey(opts = {}) {
   if (opts.poseUntil && opts.poseUntil > now && opts.poseKey) return opts.poseKey;
   if (opts.resting) return 'sad';
   if (opts.lucky) return 'joy';
-  if (opts.acting) return 'thinking';
   return 'idle';
 }
 

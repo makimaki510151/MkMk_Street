@@ -4547,6 +4547,7 @@ async function resolveForkChoice(nextId) {
   refreshGameUI();
   await wait(result.warps?.length ? 400 : 420);
   if (result.done) {
+    app.renderer?.endWalk?.(pid);
     onLandingSfx();
     const landed = app.game.players[pid]?.pos;
     if (landed != null) app.inspectedId = landed;
@@ -4567,6 +4568,7 @@ async function resolveForkChoice(nextId) {
     if (result.warps?.length) await presentWarpFx(result.warps);
     syncState({ forceNpcSync: true });
     refreshGameUI();
+    app.renderer?.endWalk?.(pid);
     await resumeAfterMovement();
   } else {
     if (result.warps?.length) {
@@ -4664,6 +4666,7 @@ async function continueAdvancing() {
 
     if (result.forked) {
       audio.sfx.fork();
+      app.renderer?.endWalk?.(pid);
       syncState({ forceNpcSync: true });
       refreshGameUI();
       return;
@@ -4701,6 +4704,7 @@ async function continueAdvancing() {
     }
 
     if (result.done) {
+      app.renderer?.endWalk?.(pid);
       onLandingSfx();
       const landed = app.game.players[pid]?.pos;
       if (landed != null) app.inspectedId = landed;
@@ -4723,6 +4727,7 @@ async function continueAdvancing() {
       // 演出後は必ず force（NPC待ちで着地 pos / switchState が遅れないように）
       syncState({ forceNpcSync: true });
       refreshGameUI();
+      app.renderer?.endWalk?.(pid);
       return;
     }
   }
@@ -7212,6 +7217,8 @@ function pumpEventFlash() {
 /** 移動完了後: 遅延したイベントUIを出し、なければ選択UI／次手番へ */
 async function resumeAfterMovement() {
   app.deferEventFlash = false;
+  const walker = app.actionActorId ?? app.game?.currentPlayerIdx;
+  if (walker != null) app.renderer?.endWalk?.(walker);
   // プレイヤー移動完了後にイベントNPCのダイス／歩行を再生
   if (app.pendingEventNpcFx?.length) {
     await flushPendingEventNpcFx();
