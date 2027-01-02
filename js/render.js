@@ -2,6 +2,7 @@
 
 import { AREA_META, SUIT_LABELS, getAreaCode } from './board.js';
 import { getCharacter } from './characters.js';
+import { boardFrameIndex, frameCell, poseForAction, SHEET_COLS, SHEET_ROWS } from './charSprites.js';
 import { speechFontPx, wrapSpeechLines, speechBubbleSize } from './speechBubble.js';
 import {
   calcToll,
@@ -120,6 +121,8 @@ export function createRenderer(canvas) {
   let followOn = false;
   /** @type {Record<number, HTMLImageElement>} */
   const spriteCache = {};
+  /** @type {Record<number, {key:string, until:number}>} */
+  const poses = {};
   /** @type {Record<number, {text:string, until:number}>} */
   const speeches = {};
   /** フィード開閉で left inset が変わったときの再フィット用 */
@@ -465,6 +468,11 @@ export function createRenderer(canvas) {
   function showSpeech(playerId, text, ms = 3200) {
     if (playerId == null || !text) return;
     speeches[playerId] = { text: String(text), until: performance.now() + ms };
+  }
+
+  function setPose(playerId, action, ms = 2400) {
+    if (playerId == null) return;
+    poses[playerId] = { key: poseForAction(action), until: performance.now() + ms };
   }
 
   function diceOverlayOpen() {
@@ -1346,16 +1354,15 @@ export function createRenderer(canvas) {
       const ch = getCharacter(p.characterId);
       const acting = isCurrent;
       const img = spriteFor(p.characterId);
-      const aspect = img && img.naturalWidth && img.naturalHeight
-        ? img.naturalWidth / img.naturalHeight
-        : 0.62;
+      const sheetReady = !!(img && img.complete && img.naturalWidth && img.naturalHeight);
+      const aspect = 1;
       const inset = layout.size * 0.04;
       const sharing = list.some((o) => o.id === g.currentPlayerIdx);
       const others = list.filter((o) => o.id !== g.currentPlayerIdx);
-      // 手番はマスの下側 2/3。同じマスの他キャラは上側 1/3 に収める
-      let sprH = acting ? layout.size * (2 / 3) : layout.size / 3;
-      if (!acting && sharing) sprH = layout.size / 3 * 0.9;
-      else if (!acting && list.length > 1) sprH = layout.size * 0.42;
+      // 差分シートは正方形で余白があるので、旧立ち絵より大きめに描く
+      let sprH = acting ? layout.size * 0.98 : layout.size * 0.52;
+      if (!acting && sharing) sprH = layout.size * 0.4;
+      else if (!acting && list.length > 1) sprH = layout.size * 0.5;
       let sprW = sprH * aspect;
       const maxW = acting
         ? layout.size - inset * 2
@@ -1407,8 +1414,32 @@ export function createRenderer(canvas) {
       ctx.ellipse(pos.x, pos.y - layout.size * 0.03, layout.size * (acting ? 0.24 : 0.1), layout.size * (acting ? 0.07 : 0.035), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-      if (img && img.complete && img.naturalWidth) {
-        ctx.drawImage(img, pos.x - sprW / 2, pos.y + forward - lift - sprH, sprW, sprH);
+      if (sheetReady) {
+        const pose = poses[p.id];
+        const frame = boardFrameIndex({
+          now: performance.now(),
+          moving: movingNow,
+          bankrupt: !!p.bankrupt,
+          resting: !!p.resting,
+          acting: isCurrent,
+          float: !!ch.float,
+          poseKey: pose?.key,
+          poseUntil: pose?.until,
+        });
+        const cell = frameCell(frame);
+        const cw = img.naturalWidth / SHEET_COLS;
+        const chh = img.naturalHeight / SHEET_ROWS;
+        ctx.drawImage(
+          img,
+          cell.col * cw,
+          cell.row * chh,
+          cw,
+          chh,
+          pos.x - sprW / 2,
+          pos.y + forward - lift - sprH,
+          sprW,
+          sprH,
+        );
       } else {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y - layout.size * 0.3, layout.size * 0.16, 0, Math.PI * 2);
@@ -1591,6 +1622,7 @@ export function createRenderer(canvas) {
     panBy,
     getLayout,
     showSpeech,
+    setPose,
     focusFollow,
     getZoomMax,
     ZOOM_MIN,

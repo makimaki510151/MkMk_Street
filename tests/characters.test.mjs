@@ -9,6 +9,16 @@ import {
   normalizeLobbyCharacters,
 } from '../js/characters.js';
 import { createGame, serializeState, restoreState } from '../js/engine.js';
+import {
+  ACTION_POSE,
+  FRAME_KEYS,
+  boardFrameIndex,
+  cardPoseKey,
+  frameCell,
+  poseForAction,
+} from '../js/charSprites.js';
+import { LINE_ACTIONS } from '../js/characters.js';
+import { existsSync } from 'node:fs';
 
 describe('characters', () => {
   it('ships unique characters with sprites, lines, and head scale', () => {
@@ -22,10 +32,25 @@ describe('characters', () => {
     assert.equal(CHARACTERS.find((c) => c.id === 'leaf')?.scale, 0.5);
     for (const c of CHARACTERS) {
       assert.match(c.sprite, /assets\/chars\//);
+      assert.ok(existsSync(new URL(`../${c.sprite.replace(/^\.\//, '')}`, import.meta.url)));
       assert.ok(c.lines.roll);
       assert.ok(c.lines.buy);
       assert.ok(c.headFrac > 0.2 && c.headFrac < 0.8);
     }
+  });
+
+  it('maps every speech action onto the shared 15-frame sheet', () => {
+    assert.equal(FRAME_KEYS.length, 15);
+    for (const act of LINE_ACTIONS) {
+      assert.ok(ACTION_POSE[act.id], act.id);
+      assert.ok(FRAME_KEYS.includes(poseForAction(act.id)));
+    }
+    assert.deepEqual(frameCell(0), { index: 0, col: 0, row: 0 });
+    assert.deepEqual(frameCell(14), { index: 14, col: 4, row: 2 });
+    assert.equal(boardFrameIndex({ moving: true, now: 0 }), 1);
+    assert.equal(boardFrameIndex({ bankrupt: true }), 14);
+    assert.equal(cardPoseKey({ lucky: true }), 'joy');
+    assert.equal(cardPoseKey({ acting: true }), 'thinking');
   });
 
   it('prevents duplicate picks and falls back to a free character', () => {
