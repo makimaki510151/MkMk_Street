@@ -36,6 +36,7 @@ export {
   getCharacter,
   characterLine,
   characterLinesFor,
+  characterLineFromStore,
   defaultCharacterLines,
   setCharacterLineOverrides,
   sanitizeCharLines,

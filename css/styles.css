@@ -1673,6 +1673,11 @@ button.pc-flag.peek-on {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
+#lobby-char-picker {
+  max-height: min(22vh, 148px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
 #lobby-char-picker .char-chip .char-sprite {
   width: 52px;
   height: 52px;
@@ -1700,8 +1705,9 @@ button.pc-flag.peek-on {
   height: 1.7rem;
 }
 #lobby-players {
-  flex: 1 1 auto;
-  min-height: 5.6rem;
+  flex: 0 0 auto;
+  min-height: 7.6rem;
+  max-height: 9.2rem;
   overflow-x: hidden;
   overflow-y: auto;
   display: grid;
