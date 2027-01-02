@@ -469,6 +469,15 @@
         </div>
         <div id="event-feed"></div>
       </div>
+      <div id="event-detail" hidden role="dialog" aria-modal="false" aria-labelledby="ed-title">
+        <div class="ed-card">
+          <div class="ed-glyph" id="ed-glyph" aria-hidden="true"></div>
+          <div class="ed-kicker" id="ed-kicker"></div>
+          <div class="ed-title" id="ed-title"></div>
+          <p class="ed-detail" id="ed-detail"></p>
+          <button type="button" class="btn" id="btn-event-detail-close">閉じる</button>
+        </div>
+      </div>
     </div>
 
     <!-- 常時ドック: 要約プレイヤー＋操作。詳細パネルは side シートで必要時のみ -->

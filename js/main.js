@@ -1175,6 +1175,24 @@ function bindSideChrome() {
   window.matchMedia?.(MOBILE_UI_MQ)?.addEventListener?.('change', (ev) => {
     if (!ev.matches) closeSideSheet();
   });
+  $('#event-feed')?.addEventListener('click', (e) => {
+    const stamp = e.target.closest?.('.event-stamp');
+    if (!stamp) return;
+    e.stopPropagation();
+    openEventDetail(stamp);
+  });
+  $('#event-feed')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const stamp = e.target.closest?.('.event-stamp');
+    if (!stamp) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openEventDetail(stamp);
+  });
+  $('#btn-event-detail-close')?.addEventListener('click', () => closeEventDetail());
+  $('#event-detail')?.addEventListener('click', (e) => {
+    if (e.target.id === 'event-detail') closeEventDetail();
+  });
   $('#btn-feed-toggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const wrap = $('#event-feed-wrap');
@@ -7994,6 +8012,12 @@ function bindSpaceShortcuts() {
     if (e.repeat) return;
     if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
 
+    if (!$('#event-detail')?.hidden) {
+      e.preventDefault();
+      closeEventDetail();
+      return;
+    }
+
     // 出来事フラッシュ（つづける）
     if (app.eventFlashOpen) {
       e.preventDefault();
@@ -8055,6 +8079,11 @@ function bindEventFlashControls() {
     dismissEventFlash();
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#event-detail')?.hidden) {
+      e.preventDefault();
+      closeEventDetail();
+      return;
+    }
     if (!app.eventFlashOpen) return;
     if (e.key === 'Enter' || e.key === 'Escape') {
       e.preventDefault();
@@ -8064,6 +8093,27 @@ function bindEventFlashControls() {
 }
 
 /** 左上フィードへ即時スタンプ追加（上→下・さかのぼり可） */
+function openEventDetail(stamp) {
+  const panel = $('#event-detail');
+  if (!panel || !stamp) return;
+  const color = stamp.dataset.color || '#ffe08a';
+  panel.style.setProperty('--edc', color);
+  const glyph = stamp.dataset.glyph || '!';
+  const glyphEl = $('#ed-glyph');
+  if (glyphEl) glyphEl.textContent = glyph;
+  $('#ed-kicker').textContent = stamp.dataset.kicker || '出来事';
+  $('#ed-title').textContent = stamp.dataset.title || '出来事';
+  $('#ed-detail').textContent = stamp.dataset.detail || '詳細はありません';
+  panel.hidden = false;
+  audio.sfx.click();
+}
+
+function closeEventDetail() {
+  const panel = $('#event-detail');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+}
+
 function pushEventStamp({ kicker, title, detail, kind, color, mine, visual, silentStamp }) {
   const feed = $('#event-feed');
   if (!feed) return;
@@ -8073,6 +8123,14 @@ function pushEventStamp({ kicker, title, detail, kind, color, mine, visual, sile
   stamp.className = 'event-stamp';
   stamp.dataset.kind = kind || 'info';
   stamp.dataset.mine = mine ? '1' : '0';
+  stamp.dataset.kicker = kicker || '';
+  stamp.dataset.title = title || '';
+  stamp.dataset.detail = detail || title || kicker || '';
+  stamp.dataset.glyph = String(v.glyph || '!');
+  stamp.dataset.color = color || '#ffe08a';
+  stamp.setAttribute('role', 'button');
+  stamp.tabIndex = 0;
+  stamp.title = 'クリックで詳細';
   stamp.style.setProperty('--eb', color || '#ffe08a');
   const glyph = String(v.glyph || '!');
   stamp.innerHTML = `
