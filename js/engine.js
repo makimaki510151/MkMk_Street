@@ -240,6 +240,78 @@ export function bankruptLimitLabel(raw) {
   return BANKRUPT_LIMIT_OPTIONS.find((o) => o.value === v)?.label || '1人';
 }
 
+/** 中断投票に参加できる人。破産していない人間。 */
+export function abortVoteParticipants(g) {
+  return (g?.players || []).filter((p) => p && !p.bankrupt && !p.isCPU);
+}
+
+/** 可決に必要な賛成数。参加者より1人少ない票。 */
+export function abortVoteNeeded(g) {
+  return Math.max(0, abortVoteParticipants(g).length - 1);
+}
+
+function settleAbortVote(g) {
+  const vote = g.abortVote;
+  if (!vote) return { ok: true, state: serializeState(g) };
+  const voters = abortVoteParticipants(g);
+  const voterIds = new Set(voters.map((p) => p.id));
+  vote.yes = [...new Set(vote.yes || [])].filter((id) => voterIds.has(id));
+  vote.no = [...new Set(vote.no || [])].filter((id) => voterIds.has(id) && !vote.yes.includes(id));
+  const need = Math.max(0, voters.length - 1);
+  const undecided = voters.length - vote.yes.length - vote.no.length;
+  if (vote.yes.length >= need) {
+    g.abortVote = null;
+    g.endedByAbort = true;
+    g.winnerId = pickWinnerByAssets(g);
+    g.phase = 'gameover';
+    g.pending = null;
+    const leader = g.winnerId != null ? g.players[g.winnerId] : null;
+    addLog(
+      g,
+      leader
+        ? `中断投票が可決。ここまでの結果を記録（首位 ${leader.name}）`
+        : '中断投票が可決。ここまでの結果を記録',
+      'win',
+    );
+    recordWorthSnapshot(g);
+    return { ok: true, passed: true, state: serializeState(g) };
+  }
+  if (vote.yes.length + Math.max(0, undecided) < need) {
+    g.abortVote = null;
+    addLog(g, '中断投票は否決されました', 'system');
+    return { ok: true, passed: false, rejected: true, state: serializeState(g) };
+  }
+  return { ok: true, state: serializeState(g) };
+}
+
+/** 中断投票を始め、提案者の賛成を1票入れる。 */
+export function startAbortVote(g, playerId) {
+  if (!g || g.phase === 'gameover') return { ok: false, error: 'gameover' };
+  if (g.abortVote) return { ok: false, error: 'vote_open' };
+  const voters = abortVoteParticipants(g);
+  if (!voters.some((p) => p.id === playerId)) return { ok: false, error: 'not_voter' };
+  const starter = g.players[playerId];
+  g.abortVote = { startedBy: playerId, yes: [playerId], no: [] };
+  addLog(g, `${starter?.name || 'だれか'} が中断投票を始めました（賛成 ${abortVoteNeeded(g)} 票で可決）`, 'system');
+  return settleAbortVote(g);
+}
+
+/** 中断投票に賛成／反対する。 */
+export function castAbortVote(g, playerId, agree) {
+  if (!g || g.phase === 'gameover') return { ok: false, error: 'gameover' };
+  if (!g.abortVote) return { ok: false, error: 'no_vote' };
+  const voters = abortVoteParticipants(g);
+  if (!voters.some((p) => p.id === playerId)) return { ok: false, error: 'not_voter' };
+  if ((g.abortVote.yes || []).includes(playerId) || (g.abortVote.no || []).includes(playerId)) {
+    return { ok: false, error: 'already_voted' };
+  }
+  if (agree) g.abortVote.yes.push(playerId);
+  else g.abortVote.no.push(playerId);
+  const who = g.players[playerId];
+  addLog(g, `${who?.name || 'だれか'} は中断に${agree ? '賛成' : '反対'}`, 'system');
+  return settleAbortVote(g);
+}
+
 /** 生存者のうち総資産が最大のプレイヤー ID（同点は現金→席順） */
 export function pickWinnerByAssets(g) {
   let bestId = null;
@@ -860,6 +932,8 @@ export function createGame({
     move: null, // { stepsLeft, path, passedBank }
     logs: [{ text: 'ゲーム開始！分岐路を選んで目標資産を目指そう', kind: 'system' }],
     winnerId: null,
+    abortVote: null,
+    endedByAbort: false,
     turn: 1,
     goalPressure: false,
     cpuDifficulty: resolvedCpuDifficulty,
@@ -1491,6 +1565,7 @@ export function buildGameResults(g) {
 
   return {
     winnerId: g.winnerId,
+    endedByAbort: !!g.endedByAbort,
     ranking,
     awards,
     maxTotal,
@@ -1545,6 +1620,7 @@ export function formatGameResultsExport(results, meta = {}) {
     startCash: results?.startCash ?? 0,
     winnerId: results?.winnerId ?? winner?.id ?? null,
     winnerName: winner?.name ?? null,
+    endedByAbort: !!results?.endedByAbort,
     ranking,
     awards: (results?.awards || []).map((a) => ({
       id: a.id,
@@ -1585,6 +1661,7 @@ function csvEscape(v) {
 export function gameResultsExportToText(payload) {
   const lines = [];
   lines.push('MkMk Street 試合結果');
+  if (payload.endedByAbort) lines.push('終了: 中断投票');
   lines.push(`出力: ${payload.exportedAt || ''}`);
   if (payload.mapName || payload.mapId) {
     lines.push(`マップ: ${payload.mapName || payload.mapId}`);
@@ -1773,6 +1850,7 @@ export function resultsFromExportPayload(payload) {
   );
   return {
     winnerId: payload?.winnerId ?? ranking.find((r) => r.isWinner)?.id ?? null,
+    endedByAbort: !!payload?.endedByAbort,
     ranking,
     awards: (payload?.awards || []).map((a) => ({
       id: a.id,
@@ -1902,6 +1980,8 @@ export function serializeState(g) {
     move: g.move,
     logs: g.logs.slice(0, 30),
     winnerId: g.winnerId,
+    abortVote: g.abortVote || null,
+    endedByAbort: !!g.endedByAbort,
     turn: g.turn,
     goalPressure: !!g.goalPressure,
     cpuDifficulty: normalizeCpuDifficulty(g.cpuDifficulty),
